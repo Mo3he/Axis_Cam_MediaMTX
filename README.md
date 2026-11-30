@@ -285,6 +285,10 @@ MediaMTX itself enables RTMP, SRT and MoQ; this package turns them off so a
 camera does not open those ports unless you ask it to. Set `rtmp`, `srt` or
 `moq` to `yes` in `mediamtx.yml` if you need them.
 
+> **Running next to go2rtc:** both apps serve RTSP on `8554` by default, so
+> whichever starts second cannot open it. Move one of them, for example
+> `rtspAddress: :8654` in `mediamtx.yml`.
+
 > **Security:** firewall the media ports to trusted networks. The control API on
 > `9997` is unauthenticated and is required by the settings and Recordings
 > pages: if you do not need those pages, set `api: no`. The playback server is
