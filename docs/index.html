@@ -3,16 +3,16 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>MediaMTX Media Server for Axis Cameras</title>
-  <meta name="description" content="Run the MediaMTX media server on your Axis camera: watch in any browser with WebRTC or HLS, share RTSP with other software, and record to the SD card with a scrubbable timeline and MP4 export.">
-  <link rel="canonical" href="https://mo3he.github.io/Axis_Cam_MediaMTX/">
+  <title>MediaMTX Media Server for Axis Devices</title>
+  <meta name="description" content="Run the MediaMTX media server on your Axis device: watch in any browser with WebRTC or HLS, share RTSP with other software, and record to the SD card with a scrubbable timeline and MP4 export.">
+  <link rel="canonical" href="https://axis.mohome.net/Axis_Cam_MediaMTX/">
   <meta property="og:type" content="website">
-  <meta property="og:url" content="https://mo3he.github.io/Axis_Cam_MediaMTX/">
-  <meta property="og:title" content="MediaMTX Media Server for Axis Cameras">
-  <meta property="og:description" content="Run the MediaMTX media server on your Axis camera: watch in any browser with WebRTC or HLS, share RTSP with other software, and record to the SD card with a scrubbable timeline and MP4 export.">
+  <meta property="og:url" content="https://axis.mohome.net/Axis_Cam_MediaMTX/">
+  <meta property="og:title" content="MediaMTX Media Server for Axis Devices">
+  <meta property="og:description" content="Run the MediaMTX media server on your Axis device: watch in any browser with WebRTC or HLS, share RTSP with other software, and record to the SD card with a scrubbable timeline and MP4 export.">
   <meta name="twitter:card" content="summary">
-  <meta name="twitter:title" content="MediaMTX Media Server for Axis Cameras">
-  <meta name="twitter:description" content="Run the MediaMTX media server on your Axis camera: watch in any browser with WebRTC or HLS, share RTSP with other software, and record to the SD card with a scrubbable timeline and MP4 export.">
+  <meta name="twitter:title" content="MediaMTX Media Server for Axis Devices">
+  <meta name="twitter:description" content="Run the MediaMTX media server on your Axis device: watch in any browser with WebRTC or HLS, share RTSP with other software, and record to the SD card with a scrubbable timeline and MP4 export.">
   <style>
     :root {
       --bg: #0f1117;
@@ -97,6 +97,31 @@
     .story .q::before { content: "\201C"; color: var(--accent); margin-right: 0.1rem; }
     .story .q::after { content: "\201D"; color: var(--accent); margin-left: 0.05rem; }
     .story p { color: var(--muted); font-size: 0.95rem; }
+    .hero-stats { display: flex; flex-wrap: wrap; justify-content: center; gap: 0.6rem 2rem; margin: -0.5rem auto 2rem; }
+    .hero-stats div { text-align: center; }
+    .hero-stats strong { display: block; font-size: 1.7rem; line-height: 1.1; color: var(--text); }
+    .hero-stats span { font-size: 0.85rem; color: var(--muted); }
+    .rule-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 1.25rem; }
+    .rule { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 1.5rem; display: flex; flex-direction: column; gap: 0.7rem; }
+    .rule h3 { font-size: 1.1rem; line-height: 1.35; margin-bottom: 0.15rem; }
+    .rule-row { display: grid; grid-template-columns: 4.6rem 1fr; gap: 0.75rem; align-items: start; font-size: 0.93rem; }
+    .rule-row p, .rule-row ul { color: var(--muted); margin: 0; }
+    .rule-row ul { padding-left: 1.1rem; }
+    .rule-tag { font-size: 0.72rem; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; text-align: center; border-radius: 6px; padding: 0.2rem 0.3rem; margin-top: 0.1rem; }
+    .rule-tag.when { background: rgba(79, 143, 247, 0.14); color: var(--accent); }
+    .rule-tag.if { background: rgba(217, 130, 30, 0.15); color: #d9821e; }
+    .rule-tag.then { background: rgba(34, 197, 94, 0.14); color: #16a34a; }
+    .rule .rule-note { margin-top: auto; padding-top: 0.4rem; border-top: 1px solid var(--border); font-size: 0.85rem; color: var(--muted); }
+    .more-link { text-align: center; margin-top: 1.75rem; font-weight: 600; }
+    .catalog { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 1.25rem; }
+    .cat { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 1.5rem; }
+    .cat.wide { grid-column: 1 / -1; }
+    .cat-groups { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 0 1.75rem; }
+    .cat h3 { font-size: 1.05rem; margin-bottom: 0.2rem; }
+    .cat > p { color: var(--muted); font-size: 0.9rem; margin-bottom: 0.9rem; }
+    .cat h4 { font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); margin: 0.9rem 0 0.45rem; }
+    .chips { display: flex; flex-wrap: wrap; gap: 0.4rem; list-style: none; padding: 0; margin: 0; }
+    .chips li { font-size: 0.85rem; background: var(--surface-2); border: 1px solid var(--border); border-radius: 999px; padding: 0.2rem 0.7rem; }
     /* Flow diagram */
     .flow { display: grid; grid-template-columns: 1fr auto 1.15fr auto 1fr; align-items: stretch; gap: 0.75rem; }
     .flow-col { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 1.25rem; display: flex; flex-direction: column; gap: 0.75rem; }
@@ -124,6 +149,8 @@
     .url { flex: 1; min-width: 0; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.8rem; color: var(--muted); background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 0.25rem 0.6rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .sample { font-size: 0.72rem; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: var(--amber); background: rgba(245, 158, 11, 0.12); border: 1px solid rgba(245, 158, 11, 0.3); border-radius: 6px; padding: 0.15rem 0.5rem; white-space: nowrap; }
     .browser iframe { display: block; width: 100%; border: 0; background: #fff; }
+    .browser.bare { border: 0; border-radius: 0; background: none; box-shadow: none; overflow: visible; }
+    .browser.bare iframe { background: transparent; }
     .preview-foot { display: flex; justify-content: space-between; gap: 1rem; flex-wrap: wrap; color: var(--muted); font-size: 0.85rem; margin-top: 0.9rem; }
     /* Features */
     .features { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 1.25rem; }
@@ -187,49 +214,107 @@
       .dots { display: none; }
     }
     @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } * { transition: none !important; } }
+    /* ---- hub style ---- */
+    :root { --bg:#0d121a; --surface:#161e2a; --surface-2:#1d2735; --border:#2f3b4b; --text:#eef2f9; --muted:#b0bccc; --accent:#8db6ff; --accent-hover:#b3ceff; --accent-soft:rgba(141,182,255,.12); --accent-line:rgba(141,182,255,.3); --radius:1rem; }
+    [data-theme="light"] { --bg:#f4f6fa; --surface:#fff; --surface-2:#eef1f6; --border:#d5dce6; --text:#152033; --muted:#4f5d70; --accent:#1553c7; --accent-hover:#0e3f9c; --accent-soft:rgba(21,83,199,.07); --accent-line:rgba(21,83,199,.22); }
+    body { font:100%/1.55 system-ui,sans-serif; }
+    a { text-underline-offset:.2em; }
+    .wrap { max-width:76rem; padding:0 clamp(1rem,4vw,3rem); }
+    .top { color:#fff; background:var(--hero); }
+    .top a { color:#fff; }
+    .top nav { max-width:none; padding:1.25rem 0; }
+    .top nav .crumb { font-weight:700; text-decoration:underline; }
+    .top nav .links a { color:#fff; text-decoration:underline; font-size:1rem; }
+    .top .theme-toggle { border-color:rgba(255,255,255,.35); color:#fff; }
+    .top .hero { text-align:left; max-width:none; margin:0; padding:clamp(1.5rem,5vw,3.5rem) 0 clamp(2.5rem,5vw,4rem); }
+    .kicker { display:flex; flex-wrap:wrap; gap:.5rem; align-items:center; margin-bottom:1rem; }
+    .kicker .k { font-size:.8rem; font-weight:800; letter-spacing:.08em; text-transform:uppercase; color:#d7e2ff; }
+    .pill { font-size:.75rem; font-weight:700; letter-spacing:0; text-transform:none; padding:.15rem .6rem; border-radius:1rem; background:#daf5e6; color:#0d5a33; }
+    .pill.ver { background:rgba(255,255,255,.14); color:#fff; border:1px solid rgba(255,255,255,.3); }
+    .top .hero h1 { font-size:clamp(2.3rem,5vw,4rem); letter-spacing:-.03em; line-height:1.08; margin-bottom:1rem; }
+    .top .hero h1 span { color:var(--hl); }
+    .top .hero h1 .dev { display:inline-block; color:#fff; transition:opacity .25s,transform .25s; }
+    .top .hero p { color:#d7e2ff; margin:0 0 1.25rem; max-width:68ch; font-size:1.15rem; }
+    .top .hero p.notice { font-size:.9rem; max-width:88ch; padding:.6rem .9rem; border-radius:.6rem; background:rgba(0,0,0,.25); border:1px solid rgba(255,255,255,.3); color:#fff; margin-bottom:1.5rem; }
+    .top .hero-buttons { justify-content:flex-start; }
+    .top .btn-primary { background:#fff; color:var(--ink); }
+    .top .btn-primary:hover { background:#e3ebff; color:var(--ink); }
+    .top .btn-outline { border-color:rgba(255,255,255,.45); color:#fff; }
+    .top .btn-outline:hover { background:rgba(255,255,255,.12); color:#fff; }
+    .subnav { position:sticky; top:0; z-index:5; background:color-mix(in srgb,var(--bg) 88%,transparent); backdrop-filter:blur(8px); border-bottom:1px solid var(--border); }
+    .subnav .wrap { display:flex; gap:.5rem; overflow-x:auto; padding-top:.6rem; padding-bottom:.6rem; }
+    .subnav a { white-space:nowrap; padding:.35rem .9rem; border-radius:2rem; border:1px solid var(--border); background:var(--surface); color:var(--text); font-size:.92rem; }
+    .subnav a:hover { border-color:var(--c); color:var(--text); }
+    section { padding:3rem 0 0; scroll-margin-top:3.5rem; }
+    main { padding-bottom:1rem; }
+    .section-head { text-align:left; max-width:none; margin:0 0 1.25rem; }
+    .section-head .eyebrow { display:none; }
+    .section-head h2 { font-size:1.75rem; display:flex; align-items:center; gap:.6rem; letter-spacing:-.03em; }
+    .section-head h2::before { content:""; flex:none; width:.7rem; height:1.6rem; border-radius:.3rem; background:var(--c); }
+    .section-head p { max-width:65ch; }
+    .story, .flow-col, .feature-card, .download-card, .faq details, .rule, .cat, .step { border-radius:1rem !important; }
+    .story .q::before, .story .q::after { color:var(--c); }
+    .flow-col.core { border-color:var(--c); }
+    .browser { border-radius:1rem; }
+    footer { max-width:76rem; text-align:left; display:flex; flex-wrap:wrap; justify-content:space-between; gap:.75rem 2rem; padding:1.5rem clamp(1rem,4vw,3rem); margin-top:4rem; border-top:1px solid var(--border); font-size:.92rem; }
+    footer .footer-links { justify-content:flex-start; margin:0; gap:.5rem 1.25rem; }
+    footer .footer-links a { text-decoration:underline; }
+    footer > p { width:100%; }
+    .node { border-left:3px solid var(--c); }
+    .feature-card { border-top:3px solid var(--c) !important; }
+    .top .hero p.devices { font-size:.95rem; font-weight:600; color:var(--hl); margin-top:-.5rem; }
+    .pill.beta { background:#fde7c2; color:#7a4300; }
+    .pill.adv { background:#e6e0ff; color:#3d2a85; }
+    .top .hero-stats { justify-content:flex-start; margin:0 0 1.25rem; }
+    .top .hero-stats div { text-align:left; }
+    .top .hero-stats strong { color:#fff; }
+    .top .hero-stats span { color:#d7e2ff; }
+    .rule-tag.when { color:var(--c); background:color-mix(in srgb,var(--c) 14%,transparent); }
+    @media (max-width: 640px) {
+      .top .hero-buttons { flex-direction:row; align-items:flex-start; }
+      .top nav { padding:1rem 0; }
+    }
+    :root { --c:#ff7d9c; --hero:radial-gradient(ellipse at 92% 10%,#e8557e 0,transparent 62%),linear-gradient(120deg,#3a1022,#8c2347 65%,#b8385f); --hl:#ffd3de; --ink:#7a1733; } [data-theme="light"] { --c:#e0436b; }
   </style>
 </head>
 <body>
+  <div class="top"><div class="wrap">
   <nav>
-    <div class="logo">MediaMTX + Axis<small><a href="https://mo3he.github.io/">Part of Mo3he's Axis camera projects</a></small></div>
+    <a class="crumb" href="https://axis.mohome.net/#video">&larr; All projects &middot; Video &amp; recordings</a>
     <div class="links">
-      <a href="#how" class="opt">How it works</a>
-      <a href="#preview">Try it</a>
-      <a href="#download">Download</a>
+      <a href="/about/" class="opt">About &amp; contact</a>
       <a href="https://github.com/Mo3he/Axis_Cam_MediaMTX" target="_blank" rel="noopener">GitHub</a>
-      <a href="https://github.com/sponsors/Mo3he" target="_blank" rel="noopener" class="sponsor opt">Sponsor</a>
       <button class="theme-toggle" id="themeToggle" type="button" aria-label="Toggle light and dark theme">
         <svg id="iconSun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>
         <svg id="iconMoon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display:none" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
       </button>
     </div>
   </nav>
-
   <header class="hero">
-    <div class="badge">Open Source &middot; ACAP for Axis cameras</div>
-    <h1>Turn your Axis camera into a <span>media server</span></h1>
-    <p>Watch the camera in any browser, share its stream with the software you already use, and record to the SD card with a timeline you can scrub. All from the camera itself.</p>
+    <div class="kicker"><span class="k">MediaMTX for Axis &middot; ACAP</span><span class="pill">Stable</span><span class="pill">Easy setup</span><span class="pill ver" id="heroVer">v1.21.4 &middot; Updated 16 Nov 2026</span></div>
+    <h1>Turn your Axis device into a <span>media server</span></h1>
+    <p>Watch the device in any browser, share its stream with the software you already use, and record to the SD card with a timeline you can scrub. All from the device itself.</p>
+      <p class="devices">Works on Axis devices with video, such as cameras, encoders and video door stations.</p>
+    <p class="notice"><strong>Disclaimer:</strong> This is an independent, community-developed ACAP package and is <strong>not an official Axis Communications product</strong>. It is not affiliated with, endorsed by, or supported by Axis Communications AB or the MediaMTX project. Use at your own risk.</p>
     <div class="hero-buttons">
       <a href="#preview" class="btn btn-primary"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="14" rx="2"/><path d="M8 21h8"/><path d="M12 18v3"/></svg> Try the live preview</a>
       <a href="#download" class="btn btn-outline"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> Download</a>
     </div>
   </header>
-
-  <div class="disclaimer"><div>
-    <strong>Disclaimer:</strong> This is an independent, community-developed ACAP package and is <strong>not an official Axis Communications product</strong>. It is not affiliated with, endorsed by, or supported by Axis Communications AB or the MediaMTX project. Use at your own risk.
   </div></div>
+  <div class="subnav" role="navigation" aria-label="On this page"><div class="wrap"><a href="#why">Why use it</a><a href="#how">How it works</a><a href="#preview">Preview</a><a href="#features">Features</a><a href="#download">Download</a><a href="#install">Install</a><a href="#faq">Questions</a></div></div>
 
   <main>
     <section id="why">
       <div class="wrap">
         <div class="section-head">
           <span class="eyebrow">Why you'd use it</span>
-          <h2>One camera, any viewer</h2>
-          <p>MediaMTX is a popular open-source media server. This app runs it on the camera, with a web interface so you never need a terminal.</p>
+          <h2>One device, any viewer</h2>
+          <p>MediaMTX is a popular open-source media server. This app runs it on the device, with a web interface so you never need a terminal.</p>
         </div>
         <div class="story-grid">
           <div class="story"><div class="q">I just want to watch it in a browser</div><p>Open the stream with WebRTC or HLS in any modern browser, on a laptop or a phone, without plugins or a separate server.</p></div>
-          <div class="story"><div class="q">My software wants a plain RTSP stream</div><p>Republish the camera on a stream name you choose, for an NVR, Home Assistant, VLC or anything else that speaks RTSP.</p></div>
+          <div class="story"><div class="q">My software wants a plain RTSP stream</div><p>Republish the device on a stream name you choose, for an NVR, Home Assistant, VLC or anything else that speaks RTSP.</p></div>
           <div class="story"><div class="q">I need the clip from 14:32 yesterday</div><p>Pick the day on the recordings timeline, click the moment you want, drag to select a range, and download it as an MP4.</p></div>
         </div>
       </div>
@@ -240,31 +325,31 @@
         <div class="section-head">
           <span class="eyebrow">How it works</span>
           <h2>Video comes in, MediaMTX shares it out</h2>
-          <p>MediaMTX sits on the camera between the video and everyone who wants to watch it. It can also record what passes through.</p>
+          <p>MediaMTX sits on the device between the video and everyone who wants to watch it. It can also record what passes through.</p>
         </div>
         <div class="flow">
           <div class="flow-col">
             <h3>Video sources</h3>
-            <div class="node"><span class="i" aria-hidden="true">📷</span><div><strong>This camera</strong><span>Its own video, read locally so it never leaves the device</span></div></div>
-            <div class="node"><span class="i" aria-hidden="true">🎥</span><div><strong>Other cameras</strong><span>Any RTSP stream on the network</span></div></div>
-            <div class="node"><span class="i" aria-hidden="true">📤</span><div><strong>Anything that publishes</strong><span>Push a stream to the camera over RTSP; RTMP and SRT can be turned on</span></div></div>
+            <div class="node"><div><strong>This device</strong><span>Its own video, read locally so it never leaves the device</span></div></div>
+            <div class="node"><div><strong>Other devices</strong><span>Any RTSP stream on the network</span></div></div>
+            <div class="node"><div><strong>Anything that publishes</strong><span>Push a stream to the device over RTSP; RTMP and SRT can be turned on</span></div></div>
           </div>
           <div class="flow-link"><span class="arrow" aria-hidden="true"></span><small>pulled or pushed</small></div>
           <div class="flow-col core">
-            <h3>MediaMTX, on the camera</h3>
-            <div class="node"><span class="i" aria-hidden="true">🔀</span><div><strong>Routes each stream</strong><span>One source, many viewers, in several formats at once</span></div></div>
-            <div class="node"><span class="i" aria-hidden="true">💾</span><div><strong>Records if you want</strong><span>Per stream, to the SD card or a recorder's disk</span></div></div>
-            <div class="node"><span class="i" aria-hidden="true">🧭</span><div><strong>Three web pages</strong><span>Settings editor, live view and recordings timeline</span></div></div>
+            <h3>MediaMTX, on the device</h3>
+            <div class="node"><div><strong>Routes each stream</strong><span>One source, many viewers, in several formats at once</span></div></div>
+            <div class="node"><div><strong>Records if you want</strong><span>Per stream, to the SD card or a recorder's disk</span></div></div>
+            <div class="node"><div><strong>Three web pages</strong><span>Settings editor, live view and recordings timeline</span></div></div>
           </div>
           <div class="flow-link"><span class="arrow" aria-hidden="true"></span><small>RTSP &middot; WebRTC &middot; HLS</small></div>
           <div class="flow-col">
             <h3>Who watches</h3>
-            <div class="node"><span class="i" aria-hidden="true">🌐</span><div><strong>Browsers</strong><span>WebRTC and HLS players served by the camera</span></div></div>
-            <div class="node"><span class="i" aria-hidden="true">🏠</span><div><strong>NVRs, Home Assistant, VLC</strong><span>Standard RTSP on port 8554</span></div></div>
-            <div class="node"><span class="i" aria-hidden="true">🎞️</span><div><strong>MP4 clips</strong><span>Export any time range from the recordings page</span></div></div>
+            <div class="node"><div><strong>Browsers</strong><span>WebRTC and HLS players served by the device</span></div></div>
+            <div class="node"><div><strong>NVRs, Home Assistant, VLC</strong><span>Standard RTSP on port 8554</span></div></div>
+            <div class="node"><div><strong>MP4 clips</strong><span>Export any time range from the recordings page</span></div></div>
           </div>
         </div>
-        <p class="flow-note">Out of the box no stream is set up yet. The settings page includes ready-made examples: uncomment the one for this camera, enter a camera account, and save.</p>
+        <p class="flow-note">Out of the box no stream is set up yet. The settings page includes ready-made examples: uncomment the one for this device, enter a device account, and save.</p>
       </div>
     </section>
 
@@ -273,7 +358,7 @@
         <div class="section-head">
           <span class="eyebrow">Web interface</span>
           <h2>This is the real web interface</h2>
-          <p>The same pages that run on the camera, filled with sample recordings and streams. Switch between them below.</p>
+          <p>The same pages that run on the device, filled with sample recordings and streams. Switch between them below.</p>
         </div>
         <div class="preview-tabs" role="tablist" aria-label="Preview pages">
           <button type="button" role="tab" aria-selected="true" data-src="preview/recordings.html" data-url="https://192.168.0.90/local/MediaMTX/recordings.html" data-title="MediaMTX recordings timeline preview with sample data">Recordings</button>
@@ -289,7 +374,7 @@
           <iframe id="previewFrame" src="preview/recordings.html" title="MediaMTX recordings timeline preview with sample data" style="height:720px" loading="lazy" sandbox="allow-scripts allow-same-origin allow-forms allow-modals"></iframe>
         </div>
         <div class="preview-foot">
-          <span>Sample data. There's no camera behind this preview, so video doesn't play and changes only last until you close the tab.</span>
+          <span>Sample data. There's no device behind this preview, so video doesn't play and changes only last until you close the tab.</span>
           <a id="previewFull" href="preview/recordings.html" target="_blank" rel="noopener">Open the web interface full screen &rarr;</a>
         </div>
       </div>
@@ -302,12 +387,12 @@
           <h2>Everything in the browser</h2>
         </div>
         <div class="features">
-          <div class="feature-card"><div class="icon" aria-hidden="true">📡</div><h3>Every common format</h3><p>RTSP for software and NVRs, WebRTC for low-latency browser viewing, HLS for everything else. RTMP and SRT are available when you need them.</p></div>
-          <div class="feature-card"><div class="icon" aria-hidden="true">📝</div><h3>Settings editor built in</h3><p>Edit the MediaMTX configuration in the browser with syntax highlighting, then save and restart. No SSH needed.</p></div>
-          <div class="feature-card"><div class="icon" aria-hidden="true">🗓️</div><h3>Recordings timeline</h3><p>See each day's recordings on a 24-hour bar, click to play from any moment, and export a selection as MP4.</p></div>
-          <div class="feature-card"><div class="icon" aria-hidden="true">🛟</div><h3>Hard to break</h3><p>Every save keeps a backup, and the page warns you if a new configuration stops MediaMTX from starting.</p></div>
-          <div class="feature-card"><div class="icon" aria-hidden="true">⬆️</div><h3>Survives upgrades</h3><p>Your configuration is kept when you install a new version.</p></div>
-          <div class="feature-card"><div class="icon" aria-hidden="true">🛡️</div><h3>No root, fewer open ports</h3><p>Runs as a normal app without root. RTMP, SRT and other extras stay off until you turn them on.</p></div>
+          <div class="feature-card"><h3>Every common format</h3><p>RTSP for software and NVRs, WebRTC for low-latency browser viewing, HLS for everything else. RTMP and SRT are available when you need them.</p></div>
+          <div class="feature-card"><h3>Settings editor built in</h3><p>Edit the MediaMTX configuration in the browser with syntax highlighting, then save and restart. No SSH needed.</p></div>
+          <div class="feature-card"><h3>Recordings timeline</h3><p>See each day's recordings on a 24-hour bar, click to play from any moment, and export a selection as MP4.</p></div>
+          <div class="feature-card"><h3>Hard to break</h3><p>Every save keeps a backup, and the page warns you if a new configuration stops MediaMTX from starting.</p></div>
+          <div class="feature-card"><h3>Survives upgrades</h3><p>Your configuration is kept when you install a new version.</p></div>
+          <div class="feature-card"><h3>No root, fewer open ports</h3><p>Runs as a normal app without root. RTMP, SRT and other extras stay off until you turn them on.</p></div>
         </div>
       </div>
     </section>
@@ -317,7 +402,7 @@
         <div class="section-head">
           <span class="eyebrow">Download</span>
           <h2>Get MediaMTX for Axis</h2>
-          <p>Free and open source. Pick the package for your camera's processor.</p>
+          <p>Free and open source. Pick the package for your device's processor.</p>
         </div>
         <div class="download-card">
           <div class="row"><h3>MediaMTX for Axis</h3><span class="version" id="relVersion">Latest release on GitHub</span></div>
@@ -331,7 +416,7 @@
             <tr><th>Recording</th><td>Needs an SD card, or a recorder's internal disk</td></tr>
             <tr><th>Root access</th><td>Not required</td></tr>
           </table>
-          <p class="arch-help">Not sure which package? Most recent Axis cameras use <strong>AARCH64</strong>. If the camera refuses to install it, use <strong>ARMv7</strong> instead.</p>
+          <p class="arch-help">Not sure which package? Most recent Axis devices use <strong>AARCH64</strong>. If the device refuses to install it, use <strong>ARMv7</strong> instead.</p>
         </div>
       </div>
     </section>
@@ -344,8 +429,8 @@
         </div>
         <div class="steps">
           <div class="step"><div class="step-num">1</div><div class="step-text"><strong>Download the package</strong><span>Pick AARCH64 or ARMv7 above.</span></div></div>
-          <div class="step"><div class="step-num">2</div><div class="step-text"><strong>Install it on the camera</strong><span>In the camera's web interface, go to <strong>Apps &rarr; Add app</strong>, upload the file and start the app.</span></div></div>
-          <div class="step"><div class="step-num">3</div><div class="step-text"><strong>Add a stream</strong><span>Click <strong>Open</strong>. In the settings editor, uncomment the example for this camera, fill in a camera account that can view video, then <strong>Save &amp; Restart</strong>.</span></div></div>
+          <div class="step"><div class="step-num">2</div><div class="step-text"><strong>Install it on the device</strong><span>In the device's web interface, go to <strong>Apps &rarr; Add app</strong>, upload the file and start the app.</span></div></div>
+          <div class="step"><div class="step-num">3</div><div class="step-text"><strong>Add a stream</strong><span>Click <strong>Open</strong>. In the settings editor, uncomment the example for this device, fill in a device account that can view video, then <strong>Save &amp; Restart</strong>.</span></div></div>
           <div class="step"><div class="step-num">4</div><div class="step-text"><strong>Watch it</strong><span>The <strong>Live</strong> page lists your streams with WebRTC and HLS players and a copyable RTSP address.</span></div></div>
           <div class="step"><div class="step-num">5</div><div class="step-text"><strong>Record (optional)</strong><span>Choose where recordings go (SD card or disk) and turn recording on for the stream. They appear on the <strong>Recordings</strong> page.</span></div></div>
         </div>
@@ -359,11 +444,11 @@
           <h2>Good to know</h2>
         </div>
         <div class="faq">
-          <details><summary>Can I watch from outside my home or office network?</summary><p>Yes, if the viewer can reach the camera. The simplest safe way is a VPN app on the camera, such as <a href="https://mo3he.github.io/Axis_Cam_Tailscale/">Tailscale</a>, rather than opening ports on your router.</p></details>
-          <details><summary>Is it secure?</summary><p>The settings and recordings pages use the camera's own admin login. The media ports and MediaMTX's control interface don't, so keep the camera on a trusted network or behind a firewall.</p></details>
+          <details><summary>Can I watch from outside my home or office network?</summary><p>Yes, if the viewer can reach the device. The simplest safe way is a VPN app on the device, such as <a href="https://axis.mohome.net/Axis_Cam_Tailscale/">Tailscale</a>, rather than opening ports on your router.</p></details>
+          <details><summary>Is it secure?</summary><p>The settings and recordings pages use the device's own admin login. The media ports and MediaMTX's control interface don't, so keep the device on a trusted network or behind a firewall.</p></details>
           <details><summary>Will recordings survive a reboot?</summary><p>Yes, when they're stored on the SD card or disk. The settings include the right location for both; the README explains how to check it.</p></details>
           <details><summary>Will an update wipe my settings?</summary><p>No. Your configuration is stored separately and kept when you install a new version. Uninstalling the app does remove it, along with its recordings.</p></details>
-          <details><summary>Did you make MediaMTX?</summary><p>No. MediaMTX is developed by the <a href="https://github.com/bluenviron/mediamtx" target="_blank" rel="noopener">bluenviron</a> project. This app packages it for Axis cameras and adds the web pages.</p></details>
+          <details><summary>Did you make MediaMTX?</summary><p>No. MediaMTX is developed by the <a href="https://github.com/bluenviron/mediamtx" target="_blank" rel="noopener">bluenviron</a> project. This app packages it for Axis devices and adds the web pages.</p></details>
         </div>
       </div>
     </section>
@@ -374,7 +459,8 @@
       <a href="https://github.com/Mo3he/Axis_Cam_MediaMTX" target="_blank" rel="noopener">GitHub</a>
       <a href="https://github.com/Mo3he/Axis_Cam_MediaMTX#readme" target="_blank" rel="noopener">Full documentation</a>
       <a href="https://github.com/Mo3he/Axis_Cam_MediaMTX/issues" target="_blank" rel="noopener">Report an issue</a>
-      <a href="https://mo3he.github.io/">All projects</a>
+      <a href="/about/">About &amp; contact</a>
+      <a href="https://axis.mohome.net/">All projects</a>
       <a href="https://github.com/sponsors/Mo3he" target="_blank" rel="noopener">Sponsor</a>
       <a href="https://buymeacoffee.com/mo3he" target="_blank" rel="noopener">Buy Me a Coffee</a>
       <a href="https://github.com/bluenviron/mediamtx" target="_blank" rel="noopener">MediaMTX</a>
@@ -431,13 +517,17 @@
           for (i = 0; i < releases.length && !rel; i++) if (!releases[i].draft && !releases[i].prerelease) rel = releases[i];
           for (i = 0; i < releases.length && !rel; i++) if (!releases[i].draft) rel = releases[i];
           if (!rel) return;
+          var relDate = new Date(rel.published_at);
+          var heroVer = document.getElementById('heroVer');
+          if (heroVer) heroVer.textContent = rel.tag_name + ' \u00b7 Updated ' + relDate.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
           document.getElementById('relVersion').textContent = rel.tag_name + (rel.prerelease ? ' (pre-release)' : '') + ' \u00b7 ' + new Date(rel.published_at).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
           var buttons = document.querySelectorAll('a[data-arch]');
           for (i = 0; i < buttons.length; i++) {
             var arch = buttons[i].getAttribute('data-arch');
+            var suffix = buttons[i].getAttribute('data-suffix') || ('_' + arch + '.eap');
             for (var j = 0; j < rel.assets.length; j++) {
               var name = rel.assets[j].name.toLowerCase();
-              if (name.slice(-4) === '.eap' && name.indexOf(arch) !== -1) {
+              if (name.endsWith(suffix) && !name.includes('_hksv_')) {
                 buttons[i].href = rel.assets[j].browser_download_url;
                 buttons[i].removeAttribute('target');
                 break;
@@ -446,6 +536,16 @@
           }
         })
         .catch(function () {});
+
+      var word = document.getElementById('heroWord');
+      if (word && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        var words = ["device", "camera", "door station", "intercom", "speaker", "radar", "encoder"], w = 0;
+        setInterval(function () {
+          w = (w + 1) % words.length;
+          word.style.opacity = '0'; word.style.transform = 'translateY(8px)';
+          setTimeout(function () { word.textContent = words[w]; word.style.opacity = '1'; word.style.transform = 'none'; }, 250);
+        }, 3000);
+      }
     })();
   </script>
 </body>
