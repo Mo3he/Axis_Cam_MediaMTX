@@ -23,6 +23,7 @@
 #define _FILE_OFFSET_BITS 64
 
 #include <arpa/inet.h>
+#include <ctype.h>
 #include <dirent.h>
 #include <errno.h>
 #include <fcgiapp.h>
@@ -155,7 +156,35 @@ static void backup_config(void) {
     fclose(out);
 }
 
-/* Atomic replace via a per-thread temp file so concurrent saves cannot interleave. */
+/* 1 when the first line that is not blank, a comment or "---" is a top-level
+ * "key:", as in every MediaMTX config. MediaMTX refuses anything else (an
+ * HTML error page saved by a client, an empty body) and would not start. */
+static int looks_like_config(const char* path) {
+    FILE* f = fopen(path, "r");
+    if (!f)
+        return 0;
+    char line[1024];
+    int  ok = 0;
+    while (fgets(line, sizeof(line), f)) {
+        const char* p = line;
+        while (*p == ' ' || *p == '\t')
+            p++;
+        if (*p == '\0' || *p == '\r' || *p == '\n' || *p == '#' || strncmp(line, "---", 3) == 0)
+            continue;
+        p = line;
+        if (isalpha((unsigned char)*p) || *p == '_') {
+            while (isalnum((unsigned char)*p) || *p == '_')
+                p++;
+            ok = *p == ':';
+        }
+        break;
+    }
+    fclose(f);
+    return ok;
+}
+
+/* Atomic replace via a per-thread temp file so concurrent saves cannot interleave.
+ * Returns -2 when the body is not a MediaMTX config; the current one is kept. */
 static int save_config(FCGX_Request* r, int tid) {
     const char* cl = FCGX_GetParam("CONTENT_LENGTH", r->envp);
     long remaining  = cl ? atol(cl) : -1;
@@ -197,6 +226,10 @@ static int save_config(FCGX_Request* r, int tid) {
     }
     fclose(f);
 
+    if (!looks_like_config(tmppath)) {
+        unlink(tmppath);
+        return -2;
+    }
     backup_config(); /* only after the new config arrived intact */
     if (rename(tmppath, CONF_FILE) != 0) {
         syslog(LOG_ERR, "rename to %s failed: %s", CONF_FILE, strerror(errno));
@@ -1439,8 +1472,12 @@ static void handle_request(FCGX_Request* r, int tid) {
                 send_json(r, "400 Bad Request",
                           "{\"ok\":false,\"error\":\"missing file\"}");
         } else {
-            if (save_config(r, tid) == 0)
+            int saved = save_config(r, tid);
+            if (saved == 0)
                 send_json(r, "200 OK", "{\"ok\":true,\"action\":\"save\"}");
+            else if (saved == -2)
+                send_json(r, "400 Bad Request",
+                          "{\"ok\":false,\"error\":\"not a MediaMTX configuration (YAML with top-level settings)\"}");
             else
                 send_json(r,
                           "500 Internal Server Error",

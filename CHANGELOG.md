@@ -8,6 +8,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 ## 1.22.1 - 2026-12-04
 
 - Update to upstream 1.22.1.
+- Saving a configuration that is not one (an HTML error page, an empty body)
+  is refused with 400 and the current configuration kept; MediaMTX could not
+  start with it.
 
 ## 1.22.0 - 2026-12-02
 

@@ -466,6 +466,36 @@ static int test_get_record_base_unset(void) {
     return 0;
 }
 
+static int config_text_ok(const char* text) {
+    char path[] = "/tmp/mtx-config-test-XXXXXX";
+    int  fd     = mkstemp(path);
+    if (fd < 0)
+        return -1;
+    if (write(fd, text, strlen(text)) != (ssize_t)strlen(text)) {
+        close(fd);
+        unlink(path);
+        return -1;
+    }
+    close(fd);
+    int ok = looks_like_config(path);
+    unlink(path);
+    return ok;
+}
+
+/* A save that MediaMTX could not load would stop it from starting. */
+static int test_looks_like_config(void) {
+    CHECK(looks_like_config("app/mediamtx.defaults.yml") == 1);
+    CHECK(config_text_ok("logLevel: info\n") == 1);
+    CHECK(config_text_ok("# comment\n\n---\nrtsp: yes\n") == 1);
+    CHECK(config_text_ok("<!DOCTYPE HTML PUBLIC \"-//W3C//DTD HTML 4.01//EN\">\n"
+                         "<html><head>\n<title>503 Service Unavailable</title>\n") == 0);
+    CHECK(config_text_ok("") == 0);
+    CHECK(config_text_ok("# only a comment\n") == 0);
+    CHECK(config_text_ok("just a string\n") == 0);
+    CHECK(config_text_ok("  indented: 1\n") == 0);
+    return 0;
+}
+
 int main(void) {
     if (test_url_helpers())      return 1;
     if (test_same_origin())      return 1;
@@ -479,6 +509,7 @@ int main(void) {
     if (test_resolve_recording()) return 1;
     if (test_is_recording_name()) return 1;
     if (test_get_record_base_unset()) return 1;
+    if (test_looks_like_config()) return 1;
     printf("all %d checks passed\n", tests_run);
     return 0;
 }
