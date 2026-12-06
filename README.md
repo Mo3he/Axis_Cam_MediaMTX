@@ -285,7 +285,7 @@ These are the ports the bundled configuration actually opens on the device:
 | RTP / RTCP | `8000` / `8001` (UDP) | Yes |
 | HLS | `8888` | Yes |
 | WebRTC | `8889`, `8189` (UDP/ICE) | Yes |
-| Control API | `9997` | Yes, the web pages need it |
+| Control API | `9997` | Yes, answering only the device itself (127.0.0.1) |
 | Playback | `127.0.0.1:9996` | Yes, localhost only |
 | RTMP | `1935` | No |
 | SRT | `8890` (UDP) | No |
@@ -301,11 +301,12 @@ camera does not open those ports unless you ask it to. Set `rtmp`, `srt` or
 > whichever starts second cannot open it. Move one of them, for example
 > `rtspAddress: :8654` in `mediamtx.yml`.
 
-> **Security:** firewall the media ports to trusted networks. The control API on
-> `9997` is unauthenticated and is required by the settings and Recordings
-> pages: if you do not need those pages, set `api: no`. The playback server is
-> bound to localhost and is reached only through the authenticated `config.cgi`
-> proxy.
+> **Security:** firewall the media ports to trusted networks. Anyone who can
+> reach them may publish and read streams (the default `any` user). The control
+> API on `9997` refuses requests from other hosts (401) until you give a user
+> the `api` action in `authInternalUsers`; the app's pages do not use it, so
+> `api: no` is safe if you do not. The playback server is bound to localhost
+> and is reached only through the authenticated `config.cgi` proxy.
 
 Note that configuration changes made through the control API are not written to
 `mediamtx.yml`: see
