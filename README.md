@@ -271,9 +271,15 @@ filter; each can be played inline, downloaded, or deleted. `.ts` segments
 played. The page also shows how full the recording storage is.
 
 Your configuration is stored in the app's persistent `localdata` directory and
-is kept across application upgrades. Uninstalling the ACAP removes all files,
-including the configuration and any recordings stored under the app's recordings
-path.
+is kept across application upgrades. Uninstalling the ACAP removes the
+configuration, but recordings on the SD card or disk stay there.
+
+AXIS OS runs every new install of the app as a new user, so after an uninstall
+and reinstall the app cannot write to the recordings folder the earlier install
+created, and recording fails with "permission denied". The Recordings page and
+the settings page (after Save & Restart) say so. Format the card from the
+device's storage settings, or set `recordPath` to a new folder. Upgrades keep
+the same user and are not affected.
 
 ## Ports & security
 

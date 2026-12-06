@@ -326,6 +326,12 @@
             return;
           }
           if (st.running && i >= 1) {
+            if (st.recordUnwritable) {
+              setStatus('MediaMTX restarted, but cannot record: ' + st.recordUnwritable +
+                        ' was created by an earlier install of this app, which this install may not ' +
+                        'write to. Format the card, or point recordPath at a new folder.', 'err');
+              return;
+            }
             setStatus('MediaMTX restarted and running', 'ok');
             return;
           }

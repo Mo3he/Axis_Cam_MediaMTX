@@ -267,6 +267,10 @@
         if (st.ok) {
           el.textContent = 'Storage: ' + fmtSize(st.total - st.free) + ' used of ' +
                            fmtSize(st.total) + ' (' + fmtSize(st.free) + ' free)';
+          if (st.unwritable)
+            el.textContent += '. Cannot record: ' + st.unwritable + ' was created by an earlier ' +
+                              'install of this app, which this install may not write to. Format the ' +
+                              'card, or point recordPath at a new folder.';
         } else {
           el.textContent = st.error ? 'Storage: ' + st.error : '';
         }

@@ -327,6 +327,9 @@ static int playback_port(void) {
 }
 
 /* The web UI polls this after a restart to detect a crash-looping config. */
+static void json_puts_escaped(FCGX_Stream* out, const char* s);
+static void find_unwritable(const char* base, char* out, size_t outsz);
+
 static void send_status(FCGX_Request* r) {
     long  pid = 0;
     FILE* f   = fopen(PID_FILE, "r");
@@ -345,12 +348,58 @@ static void send_status(FCGX_Request* r) {
         fclose(f);
     }
 
+    char base[PATH_MAX], unwritable[PATH_MAX];
+    get_record_base(base, sizeof(base));
+    find_unwritable(base, unwritable, sizeof(unwritable));
     FCGX_FPrintF(r->out,
                  "Content-Type: application/json\r\n"
                  "Cache-Control: no-store\r\n\r\n"
-                 "{\"ok\":true,\"running\":%s,\"failures\":%d}",
+                 "{\"ok\":true,\"running\":%s,\"failures\":%d,\"recordUnwritable\":\"",
                  running ? "true" : "false",
                  failures);
+    json_puts_escaped(r->out, unwritable);
+    FCGX_FPrintF(r->out, "\"}");
+}
+
+/* The first folder under the recordings base that MediaMTX cannot write:
+ * the base itself (or, before it exists, its nearest existing parent) and
+ * each per-path folder in it. AXIS OS runs every install of the app as a new
+ * user, so folders left on the card by an earlier install cannot be written
+ * and recording fails with "permission denied". Empty out when all is fine. */
+static void find_unwritable(const char* base, char* out, size_t outsz) {
+    out[0] = '\0';
+    if (!base[0])
+        return;
+    char dir[PATH_MAX];
+    snprintf(dir, sizeof(dir), "%s", base);
+    struct stat st;
+    while (stat(dir, &st) != 0) {
+        char* slash = strrchr(dir, '/');
+        if (!slash || slash == dir)
+            return;
+        *slash = '\0';
+    }
+    if (access(dir, W_OK | X_OK) != 0) {
+        snprintf(out, outsz, "%s", dir);
+        return;
+    }
+    if (strcmp(dir, base) != 0)
+        return;
+    DIR* d = opendir(base);
+    if (!d)
+        return;
+    struct dirent* e;
+    while ((e = readdir(d))) {
+        if (e->d_name[0] == '.')
+            continue;
+        char child[PATH_MAX];
+        snprintf(child, sizeof(child), "%s/%s", base, e->d_name);
+        if (stat(child, &st) == 0 && S_ISDIR(st.st_mode) && access(child, W_OK | X_OK) != 0) {
+            snprintf(out, outsz, "%s", child);
+            break;
+        }
+    }
+    closedir(d);
 }
 
 /* Disk usage of the filesystem holding the recordings directory. */
@@ -368,12 +417,16 @@ static void send_storage(FCGX_Request* r, const char* base) {
     }
     unsigned long long total = (unsigned long long)vfs.f_blocks * vfs.f_frsize;
     unsigned long long avail = (unsigned long long)vfs.f_bavail * vfs.f_frsize;
+    char unwritable[PATH_MAX];
+    find_unwritable(base, unwritable, sizeof(unwritable));
     FCGX_FPrintF(r->out,
                  "Content-Type: application/json\r\n"
                  "Cache-Control: no-store\r\n\r\n"
-                 "{\"ok\":true,\"total\":%llu,\"free\":%llu}",
+                 "{\"ok\":true,\"total\":%llu,\"free\":%llu,\"unwritable\":\"",
                  total,
                  avail);
+    json_puts_escaped(r->out, unwritable);
+    FCGX_FPrintF(r->out, "\"}");
 }
 
 /* Write a JSON-escaped string (without surrounding quotes) to the stream. */
