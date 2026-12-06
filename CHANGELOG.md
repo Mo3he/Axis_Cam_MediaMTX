@@ -7,7 +7,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ## Unreleased
 
-- Recording into a folder left on the card by an earlier install (AXIS OS runs each install as a new user, so it cannot be written) is shown on the Recordings page and after Save & Restart, instead of only as "permission denied" in the log. The README no longer says uninstalling removes recordings.
+- Recordings survive an uninstall and reinstall: AXIS OS runs each install as a new user, so the app now keeps its recordings folders group-writable for the `storage` group every install belongs to. Before, a reinstalled app could not record into the folders an earlier install made.
+- A recordings folder that still cannot be written (made by an earlier version) is shown on the Recordings page and after Save & Restart, instead of only as "permission denied" in the log. The README no longer says uninstalling removes recordings.
 - README: the control API answers only the device itself by default, and the app's pages do not use it.
 - Declared minimum AXIS OS (`compatibleOsVersions`) lowered from 12.10.68 to 11.11, the oldest AXIS OS the app is device-tested on. AXIS OS before 12.10 ignores the field; on 10.x the settings page cannot reach the app (reverse proxies need 11.8 or later).
 

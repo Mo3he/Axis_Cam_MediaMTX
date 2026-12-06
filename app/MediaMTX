@@ -27,6 +27,37 @@ fi
 
 echo "Service Started"
 
+# AXIS OS runs every install of the app as a new user; all of them are in the
+# storage group (manifest). Recordings are kept group storage and
+# group-writable (setgid folders hand the group to new ones), so a reinstalled
+# app can go on recording into folders an earlier install made. MediaMTX makes
+# its folders 0755, so new ones are opened up once a minute; files come out
+# group-writable through the umask. Folders made by versions without this
+# belong to a user that no longer exists and cannot be changed.
+umask 002
+record_base() {
+	base=$(sed -n 's/^[[:space:]]*recordPath:[[:space:]]*//p' "$CONF" | head -1)
+	base=${base%%%*}
+	printf '%s\n' "${base%/}"
+}
+share_recordings() {
+	base=$(record_base)
+	[ -n "$base" ] && [ -d "$base" ] || return 0
+	uid=$(id -u)
+	# The base and the folders above it that this install made.
+	dir=$base
+	while [ "$dir" != / ] && [ "$(stat -c %u "$dir" 2>/dev/null)" = "$uid" ]; do
+		chgrp storage "$dir" 2>/dev/null && chmod 2775 "$dir" 2>/dev/null
+		dir=$(dirname "$dir")
+	done
+	find "$base" -user "$uid" -type d ! -perm -2070 -exec chgrp storage {} \; -exec chmod 2775 {} \; 2>/dev/null
+	find "$base" -user "$uid" -type f ! -perm -0060 -exec chgrp storage {} \; -exec chmod g+rw {} \; 2>/dev/null
+}
+(while true; do
+	share_recordings
+	sleep 60
+done) &
+
 # Supervise MediaMTX: relaunch it whenever it exits. The config backend
 # triggers a restart by sending SIGTERM to the pid recorded below.
 #

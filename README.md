@@ -274,12 +274,14 @@ Your configuration is stored in the app's persistent `localdata` directory and
 is kept across application upgrades. Uninstalling the ACAP removes the
 configuration, but recordings on the SD card or disk stay there.
 
-AXIS OS runs every new install of the app as a new user, so after an uninstall
-and reinstall the app cannot write to the recordings folder the earlier install
-created, and recording fails with "permission denied". The Recordings page and
-the settings page (after Save & Restart) say so. Format the card from the
-device's storage settings, or set `recordPath` to a new folder. Upgrades keep
-the same user and are not affected.
+AXIS OS runs every new install of the app as a new user. The app keeps its
+recordings folders group-writable for the `storage` group, which every install
+belongs to, so after an uninstall and reinstall it goes on recording into the
+same folder. Folders created by earlier versions of the app belong to the earlier
+install's user and cannot be written: recording into them fails with
+"permission denied", and the Recordings page and the settings page (after
+Save & Restart) say so. Format the card from the device's storage settings, or
+set `recordPath` to a new folder.
 
 ## Ports & security
 
