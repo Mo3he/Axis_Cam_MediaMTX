@@ -11,9 +11,7 @@
   },
   "build": {
     "command": "./build.sh",
-    "env": {
-      "MEDIAMTX_VERSION": "${VERSION}"
-    }
+    "env": {}
   },
   "pins": [
     {
