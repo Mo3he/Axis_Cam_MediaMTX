@@ -23,7 +23,7 @@
         }
       ],
       "runMode": "respawn",
-      "version": "1.22.1"
+      "version": "1.22.1-1"
     },
     "configuration": {
       "settingPage": "index.html",

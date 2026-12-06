@@ -5,8 +5,9 @@ links to its full release notes on GitHub.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
-## Unreleased
+## 1.22.1-1 - 2026-12-06
 
+- Changes to the app; still upstream 1.22.1.
 - Recordings survive an uninstall and reinstall: AXIS OS runs each install as a new user, so the app now keeps its recordings folders group-writable for the `storage` group every install belongs to. Before, a reinstalled app could not record into the folders an earlier install made.
 - A recordings folder that still cannot be written (made by an earlier version) is shown on the Recordings page and after Save & Restart, instead of only as "permission denied" in the log. The README no longer says uninstalling removes recordings.
 - README: the control API answers only the device itself by default, and the app's pages do not use it.
