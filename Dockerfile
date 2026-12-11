@@ -24,7 +24,7 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/*
 WORKDIR /dl
 RUN set -eux; \
-    arch="${MEDIAMTX_ARCH}"; \
+    arch="$MEDIAMTX_ARCH"; \
     if [ -z "$arch" ]; then \
         case "$ARCH" in \
             aarch64) arch=linux_arm64 ;; \
@@ -32,8 +32,8 @@ RUN set -eux; \
             *) echo "unsupported ARCH '$ARCH' (use aarch64 or armv7hf)" >&2; exit 1 ;; \
         esac; \
     fi; \
-    base="https://github.com/bluenviron/mediamtx/releases/download/v${MEDIAMTX_VERSION}"; \
-    file="mediamtx_v${MEDIAMTX_VERSION}_${arch}.tar.gz"; \
+    base="https://github.com/bluenviron/mediamtx/releases/download/v$MEDIAMTX_VERSION"; \
+    file="mediamtx_v${MEDIAMTX_VERSION}_$arch.tar.gz"; \
     curl -fsSL -o "$file" "$base/$file"; \
     curl -fsSL -o checksums.sha256 "$base/checksums.sha256"; \
     grep -F "$file" checksums.sha256 | sha256sum --check -; \
@@ -41,7 +41,7 @@ RUN set -eux; \
     chmod +x mediamtx
 
 # --- Stage 2: build the ACAP application ---
-FROM ${REPO}/${SDK}:${VERSION}-${ARCH}-ubuntu${UBUNTU_VERSION}
+FROM $REPO/$SDK:$VERSION-$ARCH-ubuntu$UBUNTU_VERSION
 
 COPY ./app /opt/app/
 COPY --from=fetch /dl/mediamtx /opt/app/lib/mediamtx

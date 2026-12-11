@@ -137,15 +137,15 @@ survive a restart:
 ```sh
 # read the current configuration
 curl -k --anyauth -u USER:PASS \
-  "https://<device ip>/local/MediaMTX/config.cgi" > mediamtx.yml
+  'https://<device ip>/local/MediaMTX/config.cgi' > mediamtx.yml
 
 # edit mediamtx.yml, then write it back
 curl -k --anyauth -u USER:PASS -X POST --data-binary @mediamtx.yml \
-  "https://<device ip>/local/MediaMTX/config.cgi"
+  'https://<device ip>/local/MediaMTX/config.cgi'
 
 # apply it
 curl -k --anyauth -u USER:PASS -X POST \
-  "https://<device ip>/local/MediaMTX/config.cgi?action=restart"
+  'https://<device ip>/local/MediaMTX/config.cgi?action=restart'
 ```
 
 The Control API remains useful for inspecting state and for temporary runtime

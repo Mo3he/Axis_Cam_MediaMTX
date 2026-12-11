@@ -1,21 +1,21 @@
 #!/bin/sh
 
-APPDIR="/usr/local/packages/MediaMTX"
+APPDIR='/usr/local/packages/MediaMTX'
 # Persistent storage that survives application upgrades.
 LOCALDATA="$APPDIR/localdata"
 CONF="$LOCALDATA/mediamtx.yml"
 
-echo "Starting Service"
+echo 'Starting Service'
 mkdir -p "$LOCALDATA"
 
 # Migrate a config from an older release that stored it in the app directory.
 if [ ! -f "$CONF" ] && [ -f "$APPDIR/mediamtx.yml" ]; then
-	echo "Migrating existing mediamtx.yml to localdata"
+	echo 'Migrating existing mediamtx.yml to localdata'
 	cp "$APPDIR/mediamtx.yml" "$CONF"
 fi
 
 if [ ! -f "$CONF" ]; then
-	echo "No mediamtx.yml found, installing default configuration"
+	echo 'No mediamtx.yml found, installing default configuration'
 	cp "$APPDIR/mediamtx.defaults.yml" "$CONF"
 fi
 
@@ -25,7 +25,7 @@ if [ -x "$APPDIR/config.cgi" ]; then
 	"$APPDIR/config.cgi" &
 fi
 
-echo "Service Started"
+echo 'Service Started'
 
 # AXIS OS runs every install of the app as a new user; all of them are in the
 # storage group (manifest). Recordings are kept group storage and
