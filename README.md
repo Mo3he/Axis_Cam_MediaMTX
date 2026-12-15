@@ -64,7 +64,7 @@ router" that routes media streams from one end to the other.
 
 ## Compatibility
 
-- **AXIS OS:** 11.x through 13.
+- **AXIS OS:** 11.11 through 13.
 - **Architectures:** `aarch64` and `armv7hf`.
 
 Tested on AXIS OS 11.11, 12.11 and 13.
@@ -167,9 +167,8 @@ before you enable recording.
 
 Both lines are present, commented out, in the bundled configuration: delete the
 `#` character from the one that matches your device. The example indentation is
-already valid when uncommented this way. If neither does, the app's **Show log** view
-and the device shell both list the mounted areas under
-`/var/spool/storage/areas/`.
+already valid when uncommented this way. If neither does, the device shell
+lists the mounted areas under `/var/spool/storage/areas/`.
 
 > **Only the `root` directory is the real disk.** Everything above
 > `.../<AREA>/root` belongs to `/var/spool`, which is a RAM filesystem.
@@ -278,15 +277,17 @@ These are the ports the bundled configuration actually opens on the device:
 
 | Service | Port | Enabled by default |
 |---|---|---|
-| RTSP / RTSPS | `8554` / `8322` | Yes |
+| RTSP | `8554` | Yes |
+| RTSPS | `8322` | No (needs `rtspEncryption`) |
 | RTP / RTCP | `8000` / `8001` (UDP) | Yes |
+| Multicast RTP / RTCP | `8002` / `8003` (UDP) | Yes, when a client reads by multicast |
 | HLS | `8888` | Yes |
 | WebRTC | `8889`, `8189` (UDP/ICE) | Yes |
 | Control API | `9997` | Yes, answering only the device itself (127.0.0.1) |
 | Playback | `127.0.0.1:9996` | Yes, localhost only |
 | RTMP | `1935` | No |
 | SRT | `8890` (UDP) | No |
-| MoQ | `8892`, `8893` (UDP) | No |
+| MoQ | `8892` (TCP), `8893` (UDP) | No |
 | Metrics | `9998` | No |
 | pprof (debug) | `9999` | No |
 
@@ -351,20 +352,6 @@ no dependencies are needed:
 cc -Wall -Wextra -Werror -fsanitize=address,undefined -Itests/fcgi_stub tests/test_mp4.c -o tests/test_mp4
 ./tests/test_mp4
 ```
-
-They also run in CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) on
-every push and pull request, together with a full Docker build of both
-architectures.
-
-### Automated releases
-
-A GitHub Actions workflow
-([`.github/workflows/build-on-mediamtx-release.yml`](.github/workflows/build-on-mediamtx-release.yml))
-runs daily, detects new upstream MediaMTX releases, bumps the packaged version,
-builds both architectures, and publishes a matching release with the `.eap` files
-attached. It can also be run manually from the Actions tab, optionally targeting
-a specific version or, with the **force** option, rebuilding and republishing the
-current version after a packaging change.
 
 ## Links
 
