@@ -7,6 +7,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ## Unreleased
 
+- View-only access: accounts with viewer rights can open `view.html` for the
+  live list, the recordings timeline, playback and MP4 export. The
+  configuration, the cameras, the list of files and deleting stay with
+  administrators. The Live page no longer loads the configuration.
 - New Cameras page: add, change and remove Axis cameras (address, login, codec,
   frame rate, audio) without writing YAML. Passwords are kept in a file only the
   app can read and are not shown again. `mediamtx.yml` is not changed.

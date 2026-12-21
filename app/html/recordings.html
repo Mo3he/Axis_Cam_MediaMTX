@@ -105,14 +105,15 @@
   #tlPlayhead { position: absolute; top: 0; bottom: 0; width: 2px; background: #d9534f; display: none; pointer-events: none; }
   #tlSelBar { display: none; gap: 8px; align-items: center; margin-top: 8px; font-size: 12.5px; }
 </style>
+<script src="view.js"></script>
 </head>
 <body>
   <header>
     <h1>MediaMTX Recordings</h1>
     <span class="sub">Stored segments</span>
     <nav>
-      <a href="index.html">Configuration</a>
-      <a href="cameras.html">Cameras</a>
+      <a href="index.html" data-admin>Configuration</a>
+      <a href="cameras.html" data-admin>Cameras</a>
       <a href="live.html">Live</a>
       <a href="recordings.html" class="active">Recordings</a>
     </nav>
@@ -159,7 +160,7 @@
     <video id="player" controls preload="metadata"></video>
   </div>
 
-  <div class="toolbar">
+  <div class="toolbar" data-admin>
     <div class="field">
       <label for="stream">Stream</label>
       <select id="stream"><option value="">All</option></select>
@@ -178,7 +179,7 @@
     <span id="status"></span>
   </div>
 
-  <main>
+  <main data-admin>
     <table id="table">
       <thead>
         <tr>
@@ -243,7 +244,9 @@
       return { ...it, stream, start, end };
     }
 
+    // The list of files, with delete, is for administrators.
     async function load() {
+      if (VIEWER) return;
       setStatus('Loading...');
       rows.innerHTML = '';
       try {
@@ -628,7 +631,7 @@
     async function tlLoadStreams() {
       let names = [];
       try {
-        const res = await fetch('config.cgi?action=streams', { cache: 'no-store' });
+        const res = await fetch('view.cgi?action=streams', { cache: 'no-store' });
         const data = await res.json();
         if (Array.isArray(data)) names = data;
       } catch (e) { /* fall back to the file listing below */ }
@@ -647,7 +650,7 @@
       if (!stream) { tlSetMsg('No recorded streams yet'); return; }
       const d0 = tlDayStart();
       const d1 = new Date(d0.getTime() + DAY_MS);
-      const url = 'config.cgi?action=timeline&path=' + encodeURIComponent(stream) +
+      const url = 'view.cgi?action=timeline&path=' + encodeURIComponent(stream) +
                   '&start=' + encodeURIComponent(d0.toISOString()) +
                   '&end=' + encodeURIComponent(d1.toISOString());
       try {
@@ -655,7 +658,8 @@
         const data = await res.json();
         if (!Array.isArray(data)) {
           if (data && /disabled|unreachable/.test(data.error || ''))
-            tlSetMsg('Timeline needs the playback server: set "playback: yes" and ' +
+            tlSetMsg(VIEWER ? 'Playback is turned off on this device.' :
+                     'Timeline needs the playback server: set "playback: yes" and ' +
                      '"playbackAddress: 127.0.0.1:9996" in Configuration, then Save & Restart.', 'err');
           else
             tlSetMsg('Timeline unavailable: ' + ((data && data.error) || 'unexpected response'), 'err');
@@ -751,7 +755,7 @@
     }
 
     function clipUrl(stream, t, durSec, format) {
-      return 'config.cgi?action=clip&path=' + encodeURIComponent(stream) +
+      return 'view.cgi?action=clip&path=' + encodeURIComponent(stream) +
              '&start=' + encodeURIComponent(t.toISOString()) +
              '&duration=' + Math.ceil(durSec) +
              '&format=' + format;

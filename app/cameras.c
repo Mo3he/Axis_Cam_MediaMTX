@@ -249,16 +249,16 @@ void cameras_print_env(FILE* out, const camera_t* cams, int count) {
     }
 }
 
-int yaml_has_path(const char* yaml_file, const char* name) {
+int yaml_paths(const char* yaml_file, void (*each)(const char* name, void* arg), void* arg) {
     FILE* f = fopen(yaml_file, "r");
     if (!f)
-        return 0;
+        return -1;
     char   line[1024];
-    int    in_paths = 0, found = 0;
-    size_t indent = 0, len = strlen(name);
-    while (!found && fgets(line, sizeof(line), f)) {
-        size_t      n = strspn(line, " ");
-        const char* p = line + n;
+    int    in_paths = 0, count = 0;
+    size_t indent = 0;
+    while (fgets(line, sizeof(line), f)) {
+        size_t n = strspn(line, " ");
+        char*  p = line + n;
         if (*p == '#' || *p == '\r' || *p == '\n' || *p == '\0')
             continue;
         if (n == 0) {
@@ -272,14 +272,30 @@ int yaml_has_path(const char* yaml_file, const char* name) {
             indent = n;
         if (n != indent)
             continue;
-        char quote = *p == '"' || *p == '\'' ? *p++ : '\0';
-        if (strncmp(p, name, len) == 0) {
-            p += len;
-            if (quote && *p == quote)
-                p++;
-            found = *p == ':';
-        }
+        char  quote = *p == '"' || *p == '\'' ? *p++ : '\0';
+        char* end   = strchr(p, quote ? quote : ':');
+        if (!end || end == p || (quote && end[1] != ':'))
+            continue;
+        *end = '\0';
+        each(p, arg);
+        count++;
     }
     fclose(f);
-    return found;
+    return count;
+}
+
+struct search {
+    const char* name;
+    int         found;
+};
+
+static void compare_name(const char* name, void* arg) {
+    struct search* s = arg;
+    s->found |= strcmp(name, s->name) == 0;
+}
+
+int yaml_has_path(const char* yaml_file, const char* name) {
+    struct search s = {name, 0};
+    yaml_paths(yaml_file, compare_name, &s);
+    return s.found;
 }

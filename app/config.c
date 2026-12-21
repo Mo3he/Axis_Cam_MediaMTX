@@ -62,6 +62,10 @@ extern char** environ;
 #define TMP_FILE     LOCALDATA "/mediamtx.yml.tmp" /* .<tid> appended per thread */
 #define BAK_FILE     LOCALDATA "/mediamtx.yml.bak"
 
+/* The two endpoints of the manifest. Both arrive on the same socket. */
+#define ADMIN_CGI "/local/MediaMTX/config.cgi"
+#define VIEW_CGI  "/local/MediaMTX/view.cgi"
+
 #define CAMERAS_FILE LOCALDATA "/cameras.tsv"
 #define MTX_BIN      APPDIR "/lib/mediamtx"
 
@@ -1760,6 +1764,106 @@ static int print_camera_env(void) {
     return n < 0 ? EXIT_FAILURE : EXIT_SUCCESS;
 }
 
+/* --- view.cgi: what a viewer account may see ----------------------------------- */
+
+/* 1 when the request is for exactly this endpoint. The web server checks the
+ * account before it passes a request on, by the path: anything that is not
+ * exactly the path, such as view.cgi/config.cgi, gets no endpoint at all. */
+static int is_endpoint(FCGX_Request* r, const char* cgi) {
+    const char* script = FCGX_GetParam("SCRIPT_NAME", r->envp);
+    const char* uri    = FCGX_GetParam("REQUEST_URI", r->envp);
+    const char* info   = FCGX_GetParam("PATH_INFO", r->envp);
+    size_t      n      = strlen(cgi);
+    return script && strcmp(script, cgi) == 0 && uri && strncmp(uri, cgi, n) == 0 &&
+           (uri[n] == '\0' || uri[n] == '?') && (!info || !*info);
+}
+
+struct live {
+    FCGX_Request*   r;
+    const camera_t* cams;
+    int             ncams;
+    int             first;
+};
+
+static void put_live_path(const char* name, void* arg) {
+    struct live* l = arg;
+    FCGX_PutStr(l->first ? "\"" : ",\"", l->first ? 1 : 2, l->r->out);
+    json_puts_escaped(l->r->out, name);
+    FCGX_PutStr("\"", 1, l->r->out);
+    l->first = 0;
+}
+
+static void put_live_yaml_path(const char* name, void* arg) {
+    struct live* l = arg;
+    if (cameras_find(l->cams, l->ncams, name) < 0)
+        put_live_path(name, arg);
+}
+
+/* The names of the streams and where the players are; no source URL, since
+ * those hold logins. */
+static void send_live(FCGX_Request* r) {
+    static const char* const keys[] = {"rtsp", "rtspAddress", "hls", "hlsAddress", "hlsEncryption",
+                                       "webrtc", "webrtcAddress", "webrtcEncryption"};
+    camera_t* cams = calloc(CAMERAS_MAX, sizeof(*cams));
+    int       n    = 0;
+    if (cams) {
+        pthread_mutex_lock(&cameras_lock);
+        n = cameras_load(CAMERAS_FILE, cams, CAMERAS_MAX);
+        pthread_mutex_unlock(&cameras_lock);
+    }
+    struct live l = {r, cams, n < 0 ? 0 : n, 1};
+    FCGX_FPrintF(r->out,
+                 "Content-Type: application/json\r\n"
+                 "Cache-Control: no-store\r\n\r\n"
+                 "{\"ok\":true,\"settings\":{");
+    for (size_t i = 0; i < sizeof(keys) / sizeof(*keys); i++) {
+        char v[256];
+        conf_scalar(keys[i], v, sizeof(v));
+        FCGX_FPrintF(r->out, "%s\"%s\":\"", i ? "," : "", keys[i]);
+        json_puts_escaped(r->out, v);
+        FCGX_FPrintF(r->out, "\"");
+    }
+    FCGX_FPrintF(r->out, "},\"paths\":[");
+    for (int i = 0; i < l.ncams; i++)
+        put_live_path(cams[i].name, &l);
+    yaml_paths(CONF_FILE, put_live_yaml_path, &l);
+    FCGX_FPrintF(r->out, "]}");
+    free(cams);
+}
+
+static void send_streams(FCGX_Request* r) {
+    char base[PATH_MAX];
+    int  first = 1;
+    get_record_base(base, sizeof(base));
+    FCGX_FPrintF(r->out,
+                 "Content-Type: application/json\r\n"
+                 "Cache-Control: no-store\r\n\r\n[");
+    if (base[0])
+        streams_walk(r, base, "", 0, &first);
+    FCGX_FPrintF(r->out, "]");
+}
+
+/* Reading only, and only these. Everything else is config.cgi's. */
+static void handle_view(FCGX_Request* r) {
+    const char* method = FCGX_GetParam("REQUEST_METHOD", r->envp);
+    const char* query  = FCGX_GetParam("QUERY_STRING", r->envp);
+    char        action[16];
+    if (!method || strcmp(method, "GET") != 0)
+        send_json(r, "405 Method Not Allowed", "{\"ok\":false,\"error\":\"method not allowed\"}");
+    else if (!query || !query_param(query, "action", action, sizeof(action)))
+        send_json(r, "400 Bad Request", "{\"ok\":false,\"error\":\"no action\"}");
+    else if (strcmp(action, "live") == 0)
+        send_live(r);
+    else if (strcmp(action, "streams") == 0)
+        send_streams(r);
+    else if (strcmp(action, "timeline") == 0)
+        handle_timeline(r, query);
+    else if (strcmp(action, "clip") == 0)
+        handle_clip(r, query);
+    else
+        send_json(r, "403 Forbidden", "{\"ok\":false,\"error\":\"not for viewers\"}");
+}
+
 static void handle_request(FCGX_Request* r, int tid) {
     const char* method = FCGX_GetParam("REQUEST_METHOD", r->envp);
     const char* query  = FCGX_GetParam("QUERY_STRING", r->envp);
@@ -1885,7 +1989,12 @@ static void* request_loop(void* arg) {
         return NULL;
     }
     while (FCGX_Accept_r(&request) == 0) {
-        handle_request(&request, tid);
+        if (is_endpoint(&request, ADMIN_CGI))
+            handle_request(&request, tid);
+        else if (is_endpoint(&request, VIEW_CGI))
+            handle_view(&request);
+        else
+            send_json(&request, "404 Not Found", "{\"ok\":false,\"error\":\"no such endpoint\"}");
         FCGX_Finish_r(&request);
     }
     return NULL;

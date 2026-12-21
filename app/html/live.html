@@ -69,14 +69,15 @@
   .empty, .note { padding: 14px; font-size: 13px; opacity: .7; }
   .note { border-bottom: 1px solid rgba(128,128,128,.2); }
 </style>
+<script src="view.js"></script>
 </head>
 <body>
   <header>
     <h1>MediaMTX Live</h1>
     <span class="sub">Configured stream paths</span>
     <nav>
-      <a href="index.html">Configuration</a>
-      <a href="cameras.html">Cameras</a>
+      <a href="index.html" data-admin>Configuration</a>
+      <a href="cameras.html" data-admin>Cameras</a>
       <a href="live.html" class="active">Live</a>
       <a href="recordings.html">Recordings</a>
     </nav>
@@ -125,30 +126,6 @@
         ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
     }
 
-    // Minimal mediamtx.yml reader (top-level scalars + names under "paths:"); enough
-    // for the plain block-style config the bundled default and the editor produce.
-    function parseConfig(text) {
-      const cfg = { settings: {}, paths: [] };
-      const lines = text.split('\n');
-      let inPaths = false;
-      for (const raw of lines) {
-        if (/^\s*(#|$)/.test(raw)) continue;
-        const top = raw.match(/^([A-Za-z][A-Za-z0-9]*):\s*(.*?)\s*(#.*)?$/);
-        if (top) {
-          inPaths = top[1] === 'paths';
-          if (!inPaths) cfg.settings[top[1]] = top[2];
-          continue;
-        }
-        if (inPaths) {
-          const p = raw.match(/^  ([^\s:][^:]*):\s*$/) ||
-                    raw.match(/^  ([^\s:][^:]*):\s+\S/) ||
-                    raw.match(/^  '([^']+)':/) || raw.match(/^  "([^"]+)":/);
-          if (p) cfg.paths.push(p[1]);
-        }
-      }
-      return cfg;
-    }
-
     function port(addr, fallback) {
       if (!addr) return fallback;
       const m = String(addr).match(/:(\d+)\s*$/);
@@ -163,14 +140,10 @@
       setStatus('Loading...');
       rows.innerHTML = '';
       try {
-        const res = await fetch('config.cgi', { cache: 'no-store' });
+        // No source URLs in the answer, so no logins either.
+        const res = await fetch('view.cgi?action=live', { cache: 'no-store' });
         if (!res.ok) throw new Error('HTTP ' + res.status);
-        const cfg = parseConfig(await res.text());
-        // Cameras from the Cameras page are not in the YAML.
-        const added = await fetch('config.cgi?action=cameras', { cache: 'no-store' })
-          .then((r) => r.json()).catch(() => ({}));
-        const names = (added.cameras || []).map((c) => c.name);
-        cfg.paths = [...new Set([...names, ...cfg.paths])];
+        const cfg = await res.json();
         renderPaths(cfg);
         setStatus(cfg.paths.length + ' path' + (cfg.paths.length === 1 ? '' : 's'), 'ok');
       } catch (e) {

@@ -32,6 +32,15 @@
           "type": "fastCgi",
           "name": "config.cgi",
           "access": "admin"
+        },
+        {
+          "type": "fastCgi",
+          "name": "view.cgi",
+          "access": "viewer"
+        },
+        {
+          "type": "directory",
+          "access": "viewer"
         }
       ]
     }

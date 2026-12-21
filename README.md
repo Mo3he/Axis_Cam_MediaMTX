@@ -45,6 +45,8 @@ router" that routes media streams from one end to the other.
   apply changes. No SSH or SFTP needed.
 - **Cameras page:** add, change and remove Axis cameras without writing YAML.
   Their passwords are kept apart from the configuration and never shown again.
+- **View-only access:** viewer accounts get the live list, the recordings
+  timeline and clip export, without the configuration.
 - **Live view page:** lists the stream paths in your configuration with
   one-click links to MediaMTX's built-in HLS and WebRTC players and copyable
   RTSP URLs.
@@ -113,8 +115,9 @@ page provides a full editor for `mediamtx.yml`:
   recovering from a bad edit.
 - **Show log:** view the application system log.
 
-The editor is admin-access only and authenticates against the device user pool,
-the same as VAPIX.
+The configuration and the cameras are admin-access only and authenticate against
+the device user pool, the same as VAPIX. Viewer accounts have pages of their own:
+see [View-only access](#view-only-access).
 
 ### Adding cameras without YAML
 
@@ -241,6 +244,18 @@ camera and path in the configuration with links to MediaMTX's built-in HLS and W
 players and a copyable RTSP URL. The players are served by MediaMTX itself on
 their own ports (8888 for HLS, 8889 for WebRTC by default), so they open in a new
 tab; make sure those ports are reachable from your browser.
+
+### View-only access
+
+Accounts with viewer rights on the device can open
+`https://<device ip>/local/MediaMTX/view.html`. It has the Live page and the
+recordings timeline, with playback and MP4 export by time. The configuration,
+the Cameras page, the list of recorded files and deleting stay with
+administrators: the device refuses them to viewer accounts.
+
+This covers the app's pages. The streams themselves, on ports 8554, 8888 and
+8889, follow MediaMTX's own users (`authInternalUsers`), which by default let
+anyone who can reach the ports watch.
 
 ### Example: allow anonymous viewing of an RTSP stream
 

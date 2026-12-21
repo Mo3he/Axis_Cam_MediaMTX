@@ -538,7 +538,34 @@ static int test_path_ready(void) {
     return 0;
 }
 
+static int endpoint(const char* cgi, char* script, char* uri, char* info) {
+    char*        envp[] = {script, uri, info, NULL};
+    FCGX_Request r      = {0};
+    r.envp              = envp;
+    return is_endpoint(&r, cgi);
+}
+
+/* A viewer's request must never count as one for config.cgi. */
+static int test_endpoints(void) {
+    char admin[]  = "SCRIPT_NAME=/local/MediaMTX/config.cgi";
+    char view[]   = "SCRIPT_NAME=/local/MediaMTX/view.cgi";
+    char nested[] = "SCRIPT_NAME=/local/MediaMTX/view.cgi/config.cgi";
+    char u1[] = "REQUEST_URI=/local/MediaMTX/config.cgi", u2[] = "REQUEST_URI=/local/MediaMTX/config.cgi?action=status";
+    char u3[] = "REQUEST_URI=/local/MediaMTX/view.cgi?x=/local/MediaMTX/config.cgi";
+    char u4[] = "REQUEST_URI=/local/MediaMTX/config.cgi/x", u5[] = "REQUEST_URI=/local/MediaMTX/config.cgix";
+    char none[] = "PATH_INFO=", info[] = "PATH_INFO=/x";
+    CHECK(endpoint(ADMIN_CGI, admin, u1, none) && endpoint(ADMIN_CGI, admin, u2, NULL));
+    CHECK(endpoint(VIEW_CGI, view, u3, none));
+    CHECK(!endpoint(ADMIN_CGI, view, u3, none) && !endpoint(ADMIN_CGI, view, u1, none));
+    CHECK(!endpoint(ADMIN_CGI, admin, u3, none) && !endpoint(ADMIN_CGI, admin, u4, none));
+    CHECK(!endpoint(ADMIN_CGI, admin, u5, none) && !endpoint(ADMIN_CGI, admin, u1, info));
+    CHECK(!endpoint(ADMIN_CGI, nested, u1, none) && !endpoint(VIEW_CGI, nested, u3, none));
+    CHECK(!endpoint(ADMIN_CGI, admin, none, NULL) && !endpoint(ADMIN_CGI, none, u1, NULL));
+    return 0;
+}
+
 int main(void) {
+    if (test_endpoints())        return 1;
     if (test_url_helpers())      return 1;
     if (test_same_origin())      return 1;
     if (test_mp4_next())         return 1;

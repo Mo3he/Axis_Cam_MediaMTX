@@ -58,6 +58,10 @@ void camera_decode(const char* in, char* out, size_t outsz);
 /* One KEY=VALUE line per variable for the start script. */
 void cameras_print_env(FILE* out, const camera_t* cams, int count);
 
+/* Calls each() with the name of every path under "paths:", never with a setting
+ * of one. Returns how many, or -1 when the file cannot be read. */
+int yaml_paths(const char* yaml_file, void (*each)(const char* name, void* arg), void* arg);
+
 /* 1 when the file has a path of this name under "paths:". */
 int yaml_has_path(const char* yaml_file, const char* name);
 
