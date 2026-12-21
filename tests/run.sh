@@ -3,7 +3,8 @@
 # Address/UB sanitizers against a stub FastCGI header, and a check that every
 # commented example in the bundled defaults still parses when uncommented, and
 # tests for the login check in the configuration editor, the All settings page
-# (its list, its editor for mediamtx.yml and hiding secrets).
+# (its list, its editor for mediamtx.yml, hiding secrets) and the time arithmetic
+# of the Recordings page.
 # Run by CI (ci.yml, build.yml) and by acap-build.sh before every release.
 set -eu
 cd "$(dirname "$0")/.."
@@ -22,6 +23,9 @@ trap 'rm -rf "$out"' EXIT
 ruby tests/test_defaults.rb
 node tests/test_logins.js
 node tests/test_yml.js
+for tz in Europe/Stockholm America/New_York Asia/Kolkata UTC; do
+	TZ=$tz node tests/test_footage.js
+done
 # The Docker build always runs this one too.
 if python3 -c 'import yaml' 2>/dev/null; then
 	python3 tests/test_settings_schema.py

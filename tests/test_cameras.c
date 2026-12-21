@@ -147,10 +147,13 @@ static int test_storage(void) {
 
     camera_t c;
     CHECK(!form(&c, NULL, "a", "h", "", "", "", "", ""));
-    CHECK(!strstr(env_of(&c, &s, 0), "RECORD"));
+    /* Record off: its older footage can still be found, and is not deleted. */
+    CHECK(strstr(env_of(&c, &s, 0), "RECORDPATH=/var/spool/storage/areas/SD_DISK/root/MediaMTX/recordings/%path/"));
+    CHECK(strstr(env_of(&c, &s, 0), "RECORDDELETEAFTER=0s\n") && !strstr(env_of(&c, &s, 0), "RECORD="));
+    CHECK(!strstr(env_of(&c, &s, 1), "RECORDPATH") && !strstr(env_of(&c, NULL, 0), "RECORD"));
     c.record = 1;
-    CHECK(strstr(env_of(&c, &s, 0), "MTX_PATHS_A_RECORD=yes\nMTX_PATHS_A_RECORDPATH=/var/spool/storage/areas/SD_DISK/root/"
-                                    "MediaMTX/recordings/%path/%Y-%m-%d_%H-%M-%S-%f_%z\nMTX_PATHS_A_RECORDDELETEAFTER=168h\n"));
+    CHECK(strstr(env_of(&c, &s, 0), "MTX_PATHS_A_RECORDPATH=/var/spool/storage/areas/SD_DISK/root/"
+                                    "MediaMTX/recordings/%path/%Y-%m-%d_%H-%M-%S-%f_%z\nMTX_PATHS_A_RECORD=yes\nMTX_PATHS_A_RECORDDELETEAFTER=168h\n"));
     CHECK(!strstr(env_of(&c, NULL, 0), "RECORD")); /* no disk: not recorded */
     CHECK(strstr(env_of(&c, NULL, 1), "RECORD=yes") && !strstr(env_of(&c, NULL, 1), "RECORDPATH"));
     CHECK(!strstr(env_of(&c, NULL, 1), "DELETEAFTER"));

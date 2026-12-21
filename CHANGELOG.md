@@ -11,6 +11,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
   for all paths and per path, with search, MediaMTX's own help text and defaults,
   a mark on what was changed and a way back. Comments in `mediamtx.yml` are kept,
   and saved passwords are not sent to the page.
+- The Recordings page is made for finding footage: a calendar with the days that
+  have recordings, a timeline with the gaps, zoom, steps to the previous and next
+  part, and clips by start and end time. It says why a recording cannot be played,
+  such as H.265 in a browser without it, and offers the download.
+- Recordings of a camera whose Record is turned off can still be played. They are
+  kept until you delete them.
 - View-only access: accounts with viewer rights can open `view.html` for the
   live list, the recordings timeline, playback and MP4 export. The
   configuration, the cameras, the list of files and deleting stay with

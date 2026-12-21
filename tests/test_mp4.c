@@ -457,6 +457,35 @@ static int test_is_recording_name(void) {
     return 0;
 }
 
+static int test_days(void) {
+    setenv("TZ", "Europe/Stockholm", 1);
+    tzset();
+    /* The zone in the name counts, else the clock of the device, summer or winter. */
+    CHECK(segment_start("2026-12-20_12-00-00-000000.mp4") == 1797764400LL);
+    CHECK(segment_start("2026-07-20_12-00-00-000000.mp4") == 1784541600LL);
+    CHECK(segment_start("2026-12-20_12-00-00-000000_+0530.mp4") == 1797748200LL);
+    CHECK(segment_start("2026-12-20_12-00-00-000000_-0500.mp4") == 1797786000LL);
+    CHECK(segment_start("2026-12-20_12-00-00-000000_Z.mp4") == 1797768000LL);
+    CHECK(segment_start("front-2026-12-20T12-00-00.mp4") == 1797764400LL);
+    CHECK(segment_start("clip.mp4") == -1);
+
+    struct ranges list = {0};
+    add_range(&list, "2026-12-20_12-10-00-000000_Z.mp4", 1797768000LL + 1000);
+    add_range(&list, "2026-12-20_12-00-00-000000_Z.mp4", 1797768000LL + 600);
+    add_range(&list, "clip.mp4", 1797768000LL + 86400);                         /* only its own time is known */
+    add_range(&list, "2020-01-01_00-00-00-000000_Z.mp4", 1797768000LL + 86400); /* copied later: not six years */
+    join_ranges(&list);
+    CHECK(list.count == 2);
+    CHECK(list.items[0][0] == 1797768000LL / RANGE_UNIT && list.items[0][1] == list.items[0][0] + 2);
+    CHECK(list.items[1][1] == list.items[1][0] + 1);
+    free(list.items);
+    CHECK(strcmp(storage_state(""), "none") == 0);
+    CHECK(strcmp(storage_state(STORAGE_AREAS_DIR "/NO_DISK/root/x"), "missing") == 0);
+    unsetenv("TZ");
+    tzset();
+    return 0;
+}
+
 static int test_get_record_base_unset(void) {
     /* CONF_FILE does not exist on the host, so this exercises the no-config case. */
     char base[PATH_MAX];
@@ -578,6 +607,7 @@ int main(void) {
     if (test_resolve_recording()) return 1;
     if (test_is_recording_name()) return 1;
     if (test_get_record_base_unset()) return 1;
+    if (test_days()) return 1;
     if (test_looks_like_config()) return 1;
     if (test_validate_config())  return 1;
     if (test_path_ready())       return 1;

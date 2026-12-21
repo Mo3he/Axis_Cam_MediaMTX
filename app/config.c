@@ -82,7 +82,8 @@ extern char** environ;
 /* The page's copy of mediamtx.yml; the editor of the whole file has no limit. */
 #define SETTINGS_MAX (1024 * 1024)
 
-#define NUM_WORKERS 4
+/* A player holds one for as long as it plays. */
+#define NUM_WORKERS 8
 #define PLAYBACK_PORT_DEFAULT 9996
 
 static void send_text_file(FCGX_Request* r, const char* path) {
@@ -2053,6 +2054,137 @@ static char* camera_env(void) {
     return fclose(f) == 0 ? text : (free(text), NULL);
 }
 
+/* --- Which days have recordings ------------------------------------------------- */
+
+#define RANGE_UNIT 900 /* seconds; every time zone's midnight falls on one */
+
+struct ranges {
+    long long (*items)[2];
+    size_t count, room;
+};
+
+/* When a segment starts, by its file name (2026-06-30_14-30-00-000000, with or
+ * without the time zone behind it), in the device's time. -1 without a date. */
+static long long segment_start(const char* name) {
+    struct tm t = {0};
+    int       used = 0;
+    for (; *name; name++)
+        if (sscanf(name, "%4d-%2d-%2d%*1[_T]%2d-%2d-%2d%n", &t.tm_year, &t.tm_mon, &t.tm_mday, &t.tm_hour, &t.tm_min, &t.tm_sec, &used) == 6 &&
+            t.tm_year >= 1970)
+            break;
+    if (!*name)
+        return -1;
+    t.tm_year -= 1900;
+    t.tm_mon -= 1;
+    t.tm_isdst       = -1;
+    const char* zone = name + used;
+    if ((*zone == '-' || *zone == '_') && strspn(zone + 1, "0123456789") == 6) /* microseconds */
+        zone += 7;
+    zone += *zone == '_';
+    char sign[2];
+    int  hours, minutes;
+    if (*zone == 'Z')
+        return timegm(&t);
+    if (sscanf(zone, "%1[+-]%2d%2d", sign, &hours, &minutes) == 3)
+        return timegm(&t) - (*sign == '-' ? -1 : 1) * (hours * 3600LL + minutes * 60LL);
+    return mktime(&t);
+}
+
+static int compare_ranges(const void* a, const void* b) {
+    long long x = **(const long long(*)[2])a, y = **(const long long(*)[2])b;
+    return (x > y) - (x < y);
+}
+
+/* The quarter hours a file covers, from its name to its last change. */
+static void add_range(struct ranges* list, const char* name, long long mtime) {
+    long long start = segment_start(name);
+    if (start < 0 || start > mtime || mtime - start > 2 * 86400)
+        start = mtime;
+    if (list->count == list->room) {
+        size_t room  = list->room ? list->room * 2 : 256;
+        void*  items = realloc(list->items, room * sizeof(*list->items));
+        if (!items)
+            return;
+        list->items = items;
+        list->room  = room;
+    }
+    list->items[list->count][0]   = start / RANGE_UNIT;
+    list->items[list->count++][1] = mtime / RANGE_UNIT + 1;
+}
+
+/* Sorts, and joins what touches. */
+static void join_ranges(struct ranges* list) {
+    size_t n = 0;
+    if (list->count)
+        qsort(list->items, list->count, sizeof(*list->items), compare_ranges);
+    for (size_t i = 0; i < list->count; i++) {
+        if (n && list->items[i][0] <= list->items[n - 1][1]) {
+            if (list->items[i][1] > list->items[n - 1][1])
+                list->items[n - 1][1] = list->items[i][1];
+        } else {
+            memmove(list->items[n++], list->items[i], sizeof(*list->items));
+        }
+    }
+    list->count = n;
+}
+
+/* The state of the disk in one word, with no path: viewers see it. */
+static const char* storage_state(const char* base) {
+    struct statvfs vfs;
+    size_t         n = strlen(STORAGE_AREAS_DIR "/");
+    if (!base[0])
+        return "none";
+    if (strncmp(base, STORAGE_AREAS_DIR "/", n) == 0) {
+        char area[128];
+        snprintf(area, sizeof(area), "%.*s", (int)strcspn(base + n, "/"), base + n);
+        if (!area_mounted(area, &vfs))
+            return "missing";
+    } else if (statvfs(base, &vfs) != 0) {
+        return "missing";
+    }
+    unsigned long long free_bytes = (unsigned long long)vfs.f_bavail * vfs.f_frsize;
+    char               unwritable[PATH_MAX];
+    find_unwritable(base, unwritable, sizeof(unwritable));
+    if (unwritable[0])
+        return "unwritable";
+    return free_bytes < 100ULL * 1024 * 1024 || vfs.f_bavail < vfs.f_blocks / 200 ? "full" : "ok";
+}
+
+/* GET action=days[&path=<name>]: when there is something recorded, in steps of a
+ * quarter of an hour, from the files' names and times alone, so it is quick with
+ * any number of them. The timeline of a day is exact; this is for the calendar. */
+static void send_days(FCGX_Request* r, const char* query) {
+    char          base[PATH_MAX], path[512] = "", dir[PATH_MAX + 520];
+    struct ranges list = {0};
+    get_record_base(base, sizeof(base));
+    query_param(query, "path", path, sizeof(path));
+    if (path[0] == '/' || strstr(path, "..")) {
+        send_json(r, "400 Bad Request", "{\"ok\":false,\"error\":\"bad path\"}");
+        return;
+    }
+    const char* state = storage_state(base);
+    snprintf(dir, sizeof(dir), "%s/%s", base, path);
+    DIR* d = base[0] && path[0] ? opendir(dir) : NULL;
+    for (struct dirent* e; d && (e = readdir(d));) {
+        struct stat st;
+        if (is_recording_name(e->d_name) && fstatat(dirfd(d), e->d_name, &st, 0) == 0 && S_ISREG(st.st_mode) && st.st_size > 0)
+            add_range(&list, e->d_name, st.st_mtime);
+    }
+    if (d)
+        closedir(d);
+    join_ranges(&list);
+    FCGX_FPrintF(r->out,
+                 "Content-Type: application/json\r\n"
+                 "Cache-Control: no-store\r\n\r\n"
+                 "{\"ok\":true,\"storage\":\"%s\",\"unit\":%d,\"ranges\":[",
+                 state,
+                 RANGE_UNIT);
+    for (size_t i = 0; i < list.count; i++)
+        FCGX_FPrintF(r->out, "%s[%lld,%lld]", i ? "," : "", list.items[i][0], list.items[i][1]);
+    FCGX_FPrintF(r->out, "]}");
+    free(list.items);
+}
+
 /* --- view.cgi: what a viewer account may see ----------------------------------- */
 
 /* 1 when the request is for exactly this endpoint. The web server checks the
@@ -2145,6 +2277,8 @@ static void handle_view(FCGX_Request* r) {
         send_live(r);
     else if (strcmp(action, "streams") == 0)
         send_streams(r);
+    else if (strcmp(action, "days") == 0)
+        send_days(r, query);
     else if (strcmp(action, "timeline") == 0)
         handle_timeline(r, query);
     else if (strcmp(action, "clip") == 0)

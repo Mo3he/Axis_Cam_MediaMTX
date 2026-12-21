@@ -315,11 +315,18 @@ void cameras_print_env(FILE* out, const camera_t* cams, int count, const storage
         upper[n] = '\0';
         /* UDP loses packets from the device's own sensor (see README). */
         fprintf(out, "MTX_PATHS_%s_SOURCE=%s\nMTX_PATHS_%s_RTSPTRANSPORT=tcp\n", upper, url, upper);
-        if (!cams[i].record || (!yaml_path && !*base))
+        /* Without Record, the folder is still given: what was recorded before
+         * could not be played otherwise. It is kept until someone deletes it. */
+        if (!yaml_path && *base)
+            fprintf(out, "MTX_PATHS_%s_RECORDPATH=%s/%%path/%%Y-%%m-%%d_%%H-%%M-%%S-%%f_%%z\n", upper, base);
+        if (!cams[i].record) {
+            if (storage)
+                fprintf(out, "MTX_PATHS_%s_RECORDDELETEAFTER=0s\n", upper);
+            continue;
+        }
+        if (!yaml_path && !*base)
             continue;
         fprintf(out, "MTX_PATHS_%s_RECORD=yes\n", upper);
-        if (!yaml_path)
-            fprintf(out, "MTX_PATHS_%s_RECORDPATH=%s/%%path/%%Y-%%m-%%d_%%H-%%M-%%S-%%f_%%z\n", upper, base);
         if (storage)
             fprintf(out, "MTX_PATHS_%s_RECORDDELETEAFTER=%dh\n", upper, storage->days * 24);
     }

@@ -52,10 +52,10 @@ router" that routes media streams from one end to the other.
 - **Live view page:** lists the stream paths in your configuration with
   one-click links to MediaMTX's built-in HLS and WebRTC players and copyable
   RTSP URLs.
-- **VMS-style playback timeline:** the Recordings page shows a per-stream,
-  per-day timeline of recorded footage. Click any moment to play from that exact
-  time (stitched across segment files), drag to select a range, and export the
-  selection as a standard MP4, addressed by time, not by file.
+- **Find footage by time:** the Recordings page marks the days with recordings
+  and shows a timeline of the day with its gaps. Click any moment to play from
+  that exact time (stitched across files), zoom in, step from part to part, and
+  save a clip by start and end time as a standard MP4.
 - **Recordings browser:** list recorded segments with a date/time filter, play
   or download them in the browser, delete individual segments, and see the
   storage card's disk usage.
@@ -170,6 +170,9 @@ It then shows which of them deliver video.
   storage** on the same page, for the number of days set there. The choice
   applies to every camera with Record on. Without Record, a camera follows
   `record` under `pathDefaults`, which is off unless you change it.
+- Turning Record off keeps what a camera has recorded: it can still be played,
+  and is not deleted after the number of days anymore. Delete it on the
+  Recordings page when you no longer need it.
 - Other settings under `pathDefaults` apply to these cameras too.
 - Cameras already written in `mediamtx.yml` go on working and are changed there.
   If both have a path of the same name, the address from the Cameras page is
@@ -325,36 +328,52 @@ have a source that does not support TCP.
 When recording is enabled for a path, segments are written to the storage
 location set by `recordPath`, which you must choose for your device: see
 [Recording storage](#recording-storage). Open the **Recordings** page from the
-link in the settings page header, or browse to
-`https://<device ip>/local/MediaMTX/recordings.html`. Like the config editor, it
-is admin-access only.
+link at the top of the other pages, or browse to
+`https://<device ip>/local/MediaMTX/recordings.html`. Viewer accounts use
+[`view.html`](#view-only-access).
 
-### Playback timeline
+### Finding footage
 
-The top of the page is a VMS-style timeline: pick a stream and a day, and the
-recorded periods are drawn on a 24-hour bar (gaps stay empty). Click anywhere in
-a recorded period to start playback from that moment; MediaMTX's playback server
-extracts the footage by time and stitches it across segment files, so playback
-runs seamlessly past file boundaries and jumps over gaps automatically. Drag on
-the bar to select a range, then play it or download it as a standard MP4 clip.
+Choose a camera and a day. Days with recordings are marked in the calendar, and
+**Latest** goes to the newest one. The bar below the video shows what was recorded
+on that day, with the gaps:
+
+- Click the bar to play from that time. Playback goes on across files and jumps
+  over gaps. **Previous part** and **Next part** go to where recording stopped and
+  started again, on other days too.
+- **Zoom in** down to seconds with the buttons, or with Ctrl and the mouse wheel.
+- **Save a clip:** drag on the bar, type the times, or use **Now playing** while
+  you watch, then **Download MP4**. A clip cannot go over a gap, so times with
+  gaps between them give one file for each part.
+- **Parts of this day** lists the parts with start, end and length.
+
+Times are those of your browser. The page says so when the device's clock is in
+another time zone. Days on which the clocks change have 23 or 25 hours.
+
+Browsers differ in which video they can play: many cannot play H.265. The page
+then says so and offers the download, which players such as VLC can open. Record
+in H.264 to play recordings in every browser.
 
 The timeline is powered by the MediaMTX playback server, which the default
 configuration enables on `127.0.0.1:9996` (localhost only, it is never exposed
-to the network; the web UI reaches it through the authenticated `config.cgi`
-proxy). If you upgraded with an existing configuration, add these two lines and
-Save & Restart to activate the timeline:
+to the network; the pages reach it through the app). If you upgraded with an
+existing configuration, set these two on the Configuration page to activate it:
 
 ```yaml
 playback: yes
 playbackAddress: 127.0.0.1:9996
 ```
 
-### Segment files
+It finds recordings through the configuration of their camera. Those of a camera
+that was removed from the Cameras page, or recorded with an earlier `recordPath`,
+are still under **Recorded files**, but not on the timeline.
 
-Below the timeline, the recorded segments are listed with a stream and date/time
-filter; each can be played inline, downloaded, or deleted. `.ts` segments
-(`recordFormat: mpegts`) are listed and can be downloaded or deleted but not
-played. The page also shows how full the recording storage is.
+### Recorded files
+
+At the bottom of the page, administrators have the list of files with a camera and
+date/time filter; each can be played, downloaded, or deleted. `.ts` files
+(`recordFormat: mpegts`) can be downloaded or deleted but not played. The page also
+shows how full the disk is, and says when it is full or missing.
 
 Your configuration is stored in the app's persistent `localdata` directory and
 is kept across application upgrades. Uninstalling the ACAP removes the
