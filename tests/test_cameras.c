@@ -1,0 +1,137 @@
+/* Unit tests for app/cameras.c. Run by tests/run.sh. With an argument, prints
+ * the variables of a list with difficult logins, to try on a real mediamtx. */
+#include "../app/cameras.h"
+
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+static int tests_run = 0;
+
+#define CHECK(cond)                                                         \
+    do {                                                                    \
+        tests_run++;                                                        \
+        if (!(cond)) {                                                      \
+            fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); \
+            return 1;                                                       \
+        }                                                                   \
+    } while (0)
+
+static const char* form(camera_t* cam, const camera_t* saved, const char* name, const char* host, const char* user,
+                        const char* pass, const char* codec, const char* fps, const char* audio) {
+    const camera_form_t f = {name, host, user, pass, codec, fps, audio};
+    return camera_from_form(&f, saved, cam);
+}
+
+static int test_form(void) {
+    camera_t c, d;
+    char     url[2048];
+    CHECK(!form(&c, NULL, "front1", "10.0.0.5", "root", "p?a#s s%/@:\xc3\xa9", "h264", "15", "1"));
+    CHECK(camera_url(&c, url, sizeof(url)) == 0);
+    CHECK(!strcmp(url, "rtsp://root:p%3Fa%23s%20s%25%2F%40%3A%C3%A9@10.0.0.5/axis-media/media.amp"
+                       "?audio=1&videocodec=h264&fps=15"));
+    CHECK(camera_url(&c, url, 40) == -1);
+    CHECK(!form(&c, NULL, "a", "cam.example:8554", "", "", "", "", "0"));
+    CHECK(camera_url(&c, url, sizeof(url)) == 0);
+    CHECK(!strcmp(url, "rtsp://cam.example:8554/axis-media/media.amp?audio=0"));
+
+    const char* names[] = {"", "all", "Front", "front_door", "a-b", "a b", "a\nb", "\xc3\xa9", "abcdefghijklmnopqrstuvwxyz0123456"};
+    for (size_t i = 0; i < sizeof(names) / sizeof(*names); i++)
+        CHECK(form(&c, NULL, names[i], "10.0.0.5", "u", "p", "", "", ""));
+    const char* bad[] = {"", "a/b", "a b", "u@h", "h:0", "h:99999", "h:", "h:1x", "-h", "[::1", "[]", "::1", "h\n", "h?x"};
+    for (size_t i = 0; i < sizeof(bad) / sizeof(*bad); i++)
+        CHECK(form(&c, NULL, "a", bad[i], "u", "p", "", "", ""));
+    const char* good[] = {"127.0.0.1", "cam-1.lan", "h:554", "[fe80::1]", "[::1]:8554"};
+    for (size_t i = 0; i < sizeof(good) / sizeof(*good); i++)
+        CHECK(!form(&c, NULL, "a", good[i], "u", "p", "", "", ""));
+    CHECK(form(&c, NULL, "a", "h", "u", "", "", "", ""));
+    CHECK(form(&c, NULL, "a", "h", "", "p", "", "", ""));
+    CHECK(form(&c, NULL, "a", "h", "u", "p\n", "", "", ""));
+    CHECK(form(&c, NULL, "a", "h", "u", "p", "mjpeg", "", ""));
+    CHECK(form(&c, NULL, "a", "h", "u", "p", "", "241", ""));
+    CHECK(form(&c, NULL, "a", "h", "u", "p", "", "-1", ""));
+
+    /* The saved password is kept only for the same address and user. */
+    CHECK(!form(&c, NULL, "a", "h", "u?", "secret", "", "", ""));
+    CHECK(!form(&d, &c, "a", "h", "u?", "", "h265", "5", "1"));
+    CHECK(!strcmp(d.pass, "secret") && !strcmp(d.codec, "h265") && d.fps == 5 && d.audio);
+    CHECK(form(&d, &c, "a", "evil", "u?", "", "", "", ""));
+    CHECK(form(&d, &c, "a", "h:8554", "u?", "", "", "", ""));
+    CHECK(form(&d, &c, "a", "h", "other", "", "", "", ""));
+    CHECK(!form(&d, &c, "a", "h2", "u?", "new", "", "", "") && !strcmp(d.pass, "new"));
+    return 0;
+}
+
+static int test_file(void) {
+    char dir[] = "/tmp/test_cams_XXXXXX", path[64], tmp[80];
+    CHECK(mkdtemp(dir) != NULL);
+    snprintf(path, sizeof(path), "%s/c.tsv", dir);
+    snprintf(tmp, sizeof(tmp), "%s.tmp", path);
+    static camera_t a[CAMERAS_MAX], b[CAMERAS_MAX];
+    CHECK(cameras_load(path, b, CAMERAS_MAX) == 0);
+    for (int i = 0; i < CAMERAS_MAX; i++) {
+        char name[16];
+        snprintf(name, sizeof(name), "c%d", i);
+        CHECK(!form(&a[i], NULL, name, "10.0.0.5", i ? "u" : "", i ? "p\\\" $x" : "", i % 2 ? "h264" : "", "", "1"));
+    }
+    umask(0);
+    CHECK(cameras_save(path, a, CAMERAS_MAX) == 0);
+    struct stat st;
+    CHECK(stat(path, &st) == 0 && (st.st_mode & 0777) == 0600);
+    CHECK(access(tmp, F_OK) != 0);
+    CHECK(cameras_load(path, b, CAMERAS_MAX) == CAMERAS_MAX && memcmp(a, b, sizeof(a)) == 0);
+    CHECK(cameras_load(path, b, 3) == 3);
+    CHECK(cameras_find(b, 3, "c2") == 2 && cameras_find(b, 3, "c3") == -1);
+
+    /* Damaged lines are left out, and a line never makes a second variable. */
+    FILE* f = fopen(path, "w");
+    CHECK(f != NULL);
+    fputs("a\th\tu\tp\t\t0\t1\nb\th\tu\tp;x\t\t0\t1\nc\th\tu\na\th2\tu\tp\t\t0\t1\n\nd\th\tu\t%zz\t\t0\t1\ne\th\t\t\t\t0\t0\n", f);
+    fclose(f);
+    CHECK(cameras_load(path, b, CAMERAS_MAX) == 2);
+    CHECK(!strcmp(b[0].host, "h") && !strcmp(b[1].name, "e"));
+    char   env[512] = "";
+    FILE*  m        = fmemopen(env, sizeof(env), "w");
+    cameras_print_env(m, b, 2);
+    fclose(m);
+    CHECK(!strcmp(env, "MTX_PATHS_A_SOURCE=rtsp://u:p@h/axis-media/media.amp?audio=1\nMTX_PATHS_A_RTSPTRANSPORT=tcp\n"
+                       "MTX_PATHS_E_SOURCE=rtsp://h/axis-media/media.amp?audio=0\nMTX_PATHS_E_RTSPTRANSPORT=tcp\n"));
+
+    f = fopen(path, "w");
+    CHECK(f != NULL);
+    fputs("pathDefaults:\n  x: 1\npaths:\n  # c:\n  cam1:\n    source: x\n    inner: 1\n  'quoted':\n\n  b2: {}\nother:\n  y: 1\n", f);
+    fclose(f);
+    CHECK(yaml_has_path(path, "cam1") && yaml_has_path(path, "quoted") && yaml_has_path(path, "b2"));
+    CHECK(!yaml_has_path(path, "cam") && !yaml_has_path(path, "x") && !yaml_has_path(path, "y"));
+    CHECK(!yaml_has_path(path, "source") && !yaml_has_path(path, "inner") && !yaml_has_path(path, "c"));
+    unlink(path);
+    rmdir(dir);
+    return 0;
+}
+
+static int test_decode(void) {
+    char out[16];
+    camera_decode("a%3Fb%C3%A9", out, sizeof(out));
+    CHECK(!strcmp(out, "a?b\xc3\xa9"));
+    camera_decode("abcdef", out, 4);
+    CHECK(!strcmp(out, "abc"));
+    return 0;
+}
+
+int main(int argc, char** argv) {
+    (void)argv;
+    if (argc > 1) {
+        camera_t c[3];
+        if (form(&c[0], NULL, "cam1", "127.0.0.1:18555", "u", "a?b#c/d%41 @:\"'\\$(id)`x`\xc3\xa9", "h264", "10", "1") ||
+            form(&c[1], NULL, "2nd", "[::1]:18555", "u", "p", "", "", "0") ||
+            form(&c[2], NULL, "open", "cam.lan", "", "", "h265", "", "0"))
+            return 1;
+        cameras_print_env(stdout, c, 3);
+        return 0;
+    }
+    if (test_form() || test_file() || test_decode())
+        return 1;
+    printf("cameras.c: all %d checks passed\n", tests_run);
+    return 0;
+}

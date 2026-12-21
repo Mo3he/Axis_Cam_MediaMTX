@@ -73,7 +73,16 @@ while true; do
 	FAILS=$(cat "$APPDIR/mediamtx.fails" 2>/dev/null || echo 0)
 	case "$FAILS" in '' | *[!0-9]*) FAILS=0 ;; esac
 	STARTED=$(date +%s)
-	"$APPDIR/lib/mediamtx" "$CONF" &
+	(
+		# Cameras from the Cameras page, logins included: as variables of
+		# MediaMTX alone, so they are in no other process and in no log.
+		while IFS= read -r var; do
+			case "$var" in MTX_PATHS_*=*) export "${var?}" ;; esac
+		done <<-EOF
+			$("$APPDIR/config.cgi" camera-env)
+		EOF
+		exec "$APPDIR/lib/mediamtx" "$CONF"
+	) &
 	MTX_PID=$!
 	echo "$MTX_PID" >"$APPDIR/mediamtx.pid"
 	wait "$MTX_PID"

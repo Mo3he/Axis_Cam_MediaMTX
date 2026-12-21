@@ -49,6 +49,8 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "cameras.h"
+
 extern char** environ;
 
 #define APPDIR       "/usr/local/packages/MediaMTX"
@@ -60,6 +62,7 @@ extern char** environ;
 #define TMP_FILE     LOCALDATA "/mediamtx.yml.tmp" /* .<tid> appended per thread */
 #define BAK_FILE     LOCALDATA "/mediamtx.yml.bak"
 
+#define CAMERAS_FILE LOCALDATA "/cameras.tsv"
 #define MTX_BIN      APPDIR "/lib/mediamtx"
 
 /* A check that takes longer than this is given up, and the save goes through. */
@@ -1555,6 +1558,208 @@ static void delete_recording(FCGX_Request* r, const char* base, const char* file
     send_json(r, "200 OK", "{\"ok\":true,\"action\":\"delete\"}");
 }
 
+/* --- Cameras page ------------------------------------------------------------ */
+
+static pthread_mutex_t cameras_lock = PTHREAD_MUTEX_INITIALIZER;
+
+/* What the Control API says about every path, as JSON to free, or NULL when it
+ * does not answer (turned off, encrypted, or not started yet). One request for
+ * all: MediaMTX logs an error for each path it is asked for and does not have. */
+static char* fetch_paths(int port) {
+    static const char req[] = "GET /v3/paths/list?itemsPerPage=1000 HTTP/1.0\r\nHost: 127.0.0.1\r\n\r\n";
+    const size_t      max   = 1024 * 1024;
+    char*             buf   = malloc(max);
+    int               fd    = buf && port > 0 ? playback_connect(port) : -1;
+    size_t            len   = 0;
+    if (fd >= 0) {
+        ssize_t n;
+        if (write_all(fd, req, sizeof(req) - 1) == 0)
+            while (len < max - 1 && (n = read(fd, buf + len, max - 1 - len)) > 0)
+                len += (size_t)n;
+        close(fd);
+    }
+    if (len > 0)
+        buf[len] = '\0';
+    if (len == 0 || !strstr(buf, "\"items\":")) {
+        free(buf);
+        return NULL;
+    }
+    return buf;
+}
+
+/* 1 when the path has video now. "ready" follows "name" in each item. */
+static int path_ready(const char* paths, const char* name) {
+    char key[CAMERA_NAME_MAX + 16];
+    snprintf(key, sizeof(key), "\"name\":\"%s\"", name);
+    const char* item = strstr(paths, key);
+    const char* next = item ? strstr(item + 1, "\"name\":\"") : NULL;
+    const char* yes  = item ? strstr(item, "\"ready\":true") : NULL;
+    return yes && (!next || yes < next);
+}
+
+/* Port of the Control API when it can be asked over plain HTTP, else -1. */
+static int api_port(void) {
+    char v[256];
+    conf_scalar("api", v, sizeof(v));
+    if (!truthy(v))
+        return -1;
+    conf_scalar("apiEncryption", v, sizeof(v));
+    if (truthy(v))
+        return -1;
+    conf_scalar("apiAddress", v, sizeof(v));
+    const char* c    = strrchr(v, ':');
+    long        port = c ? atol(c + 1) : 9997;
+    return port > 0 && port <= 65535 ? (int)port : -1;
+}
+
+/* 1 when the list was changed after MediaMTX last started. */
+static int cameras_pending(void) {
+    struct stat cams, pid;
+    if (stat(CAMERAS_FILE, &cams) != 0)
+        return 0;
+    if (stat(PID_FILE, &pid) != 0)
+        return 1;
+    return cams.st_mtim.tv_sec != pid.st_mtim.tv_sec ? cams.st_mtim.tv_sec > pid.st_mtim.tv_sec
+                                                     : cams.st_mtim.tv_nsec > pid.st_mtim.tv_nsec;
+}
+
+/* The list without passwords: only whether one is set. */
+static void send_cameras(FCGX_Request* r) {
+    camera_t* cams = calloc(CAMERAS_MAX, sizeof(*cams));
+    int       n    = -1;
+    if (cams) {
+        pthread_mutex_lock(&cameras_lock);
+        n = cameras_load(CAMERAS_FILE, cams, CAMERAS_MAX);
+        pthread_mutex_unlock(&cameras_lock);
+    }
+    if (n < 0) {
+        free(cams);
+        send_json(r, "500 Internal Server Error", "{\"ok\":false,\"error\":\"cannot read the camera list\"}");
+        return;
+    }
+    char* paths = fetch_paths(api_port());
+    FCGX_FPrintF(r->out,
+                 "Content-Type: application/json\r\n"
+                 "Cache-Control: no-store\r\n\r\n"
+                 "{\"ok\":true,\"max\":%d,\"pending\":%s,\"cameras\":[",
+                 CAMERAS_MAX,
+                 cameras_pending() ? "true" : "false");
+    for (int i = 0; i < n; i++) {
+        const camera_t* c = &cams[i];
+        char            user[sizeof(c->user)];
+        camera_decode(c->user, user, sizeof(user));
+        FCGX_FPrintF(r->out, "%s{\"name\":\"%s\",\"host\":\"%s\",\"user\":\"", i ? "," : "", c->name, c->host);
+        json_puts_escaped(r->out, user);
+        FCGX_FPrintF(r->out,
+                     "\",\"hasPassword\":%s,\"codec\":\"%s\",\"fps\":%d,\"audio\":%s,\"inYaml\":%s,\"ready\":%s}",
+                     *c->pass ? "true" : "false",
+                     c->codec,
+                     c->fps,
+                     c->audio ? "true" : "false",
+                     yaml_has_path(CONF_FILE, c->name) ? "true" : "false",
+                     !paths ? "null" : path_ready(paths, c->name) ? "true" : "false");
+    }
+    FCGX_FPrintF(r->out, "]}");
+    free(paths);
+    free(cams);
+}
+
+static void send_error(FCGX_Request* r, const char* status, const char* msg) {
+    FCGX_FPrintF(r->out,
+                 "Status: %s\r\n"
+                 "Content-Type: application/json\r\n"
+                 "Cache-Control: no-store\r\n\r\n"
+                 "{\"ok\":false,\"error\":\"",
+                 status);
+    json_puts_escaped(r->out, msg);
+    FCGX_FPrintF(r->out, "\"}");
+}
+
+/* A form field of the body, "" when absent. A value that does not fit is cut to
+ * outsz - 1, which is above every limit camera_from_form checks. */
+static const char* form_field(const char* body, const char* key, char* out, size_t outsz) {
+    if (!query_param(body, key, out, outsz))
+        out[0] = '\0';
+    return out;
+}
+
+/* Changes the list under the lock. Returns NULL, or what is wrong. */
+static const char* change_camera(const char* body, int del) {
+    char name[64], host[512], user[1024], pass[1024], codec[16], fps[16], audio[8];
+    const camera_form_t form = {
+        .name  = form_field(body, "name", name, sizeof(name)),
+        .host  = form_field(body, "host", host, sizeof(host)),
+        .user  = form_field(body, "user", user, sizeof(user)),
+        .pass  = form_field(body, "password", pass, sizeof(pass)),
+        .codec = form_field(body, "codec", codec, sizeof(codec)),
+        .fps   = form_field(body, "fps", fps, sizeof(fps)),
+        .audio = form_field(body, "audio", audio, sizeof(audio)),
+    };
+    char mode[8];
+    int  adding = strcmp(form_field(body, "mode", mode, sizeof(mode)), "add") == 0;
+
+    camera_t* cams = calloc(CAMERAS_MAX + 1, sizeof(*cams));
+    if (!cams)
+        return "Out of memory.";
+    const char* err = NULL;
+    int         n   = cameras_load(CAMERAS_FILE, cams, CAMERAS_MAX);
+    int         at  = n > 0 ? cameras_find(cams, n, name) : -1;
+    camera_t    cam;
+    if (n < 0)
+        err = "Cannot read the camera list.";
+    else if (at < 0 && (del || !adding))
+        err = "There is no camera with this name.";
+    else if (at >= 0 && adding)
+        err = "There is already a camera with this name.";
+    else if (del) {
+        memmove(&cams[at], &cams[at + 1], (size_t)(n - at) * sizeof(*cams));
+        n--;
+    } else if ((err = camera_from_form(&form, at >= 0 ? &cams[at] : NULL, &cam)) == NULL) {
+        if (adding && yaml_has_path(CONF_FILE, name))
+            err = "The configuration already has a path with this name.";
+        else if (adding && n == CAMERAS_MAX)
+            err = "The list is full.";
+        else
+            cams[adding ? n++ : at] = cam;
+    }
+    if (!err && cameras_save(CAMERAS_FILE, cams, n) != 0) {
+        syslog(LOG_ERR, "cannot save %s: %s", CAMERAS_FILE, strerror(errno));
+        err = "Cannot save the camera list.";
+    }
+    free(cams);
+    return err;
+}
+
+static void handle_camera_change(FCGX_Request* r, int del) {
+    char   body[8192];
+    size_t len = 0;
+    int    n;
+    while (len < sizeof(body) - 1 && (n = FCGX_GetStr(body + len, (int)(sizeof(body) - 1 - len), r->in)) > 0)
+        len += (size_t)n;
+    if (len == sizeof(body) - 1) {
+        send_error(r, "413 Content Too Large", "The form is too long.");
+        return;
+    }
+    body[len] = '\0';
+    pthread_mutex_lock(&cameras_lock);
+    const char* err = change_camera(body, del);
+    pthread_mutex_unlock(&cameras_lock);
+    if (err)
+        send_error(r, "400 Bad Request", err);
+    else
+        send_json(r, "200 OK", "{\"ok\":true}");
+}
+
+/* For the start script: "config.cgi camera-env". */
+static int print_camera_env(void) {
+    camera_t* cams = calloc(CAMERAS_MAX, sizeof(*cams));
+    int       n    = cams ? cameras_load(CAMERAS_FILE, cams, CAMERAS_MAX) : -1;
+    if (n > 0)
+        cameras_print_env(stdout, cams, n);
+    free(cams);
+    return n < 0 ? EXIT_FAILURE : EXIT_SUCCESS;
+}
+
 static void handle_request(FCGX_Request* r, int tid) {
     const char* method = FCGX_GetParam("REQUEST_METHOD", r->envp);
     const char* query  = FCGX_GetParam("QUERY_STRING", r->envp);
@@ -1570,6 +1775,8 @@ static void handle_request(FCGX_Request* r, int tid) {
             send_text_file(r, BAK_FILE);
         } else if (strstr(query, "action=status")) {
             send_status(r);
+        } else if (strstr(query, "action=cameras")) {
+            send_cameras(r);
         } else if (strstr(query, "action=storage")) {
             char base[PATH_MAX];
             get_record_base(base, sizeof(base));
@@ -1626,6 +1833,10 @@ static void handle_request(FCGX_Request* r, int tid) {
                 send_json(r,
                           "500 Internal Server Error",
                           "{\"ok\":false,\"error\":\"restart failed\"}");
+        } else if (strstr(query, "action=camera-save")) {
+            handle_camera_change(r, 0);
+        } else if (strstr(query, "action=camera-delete")) {
+            handle_camera_change(r, 1);
         } else if (strstr(query, "action=delete")) {
             char base[PATH_MAX], file[PATH_MAX];
             get_record_base(base, sizeof(base));
@@ -1680,7 +1891,10 @@ static void* request_loop(void* arg) {
     return NULL;
 }
 
-int main(void) {
+int main(int argc, char** argv) {
+    if (argc > 1 && strcmp(argv[1], "camera-env") == 0)
+        return print_camera_env();
+
     openlog("mediamtx_config", LOG_PID, LOG_USER);
 
     /* The MSE player aborts range fetches on every seek; that must not SIGPIPE a worker. */

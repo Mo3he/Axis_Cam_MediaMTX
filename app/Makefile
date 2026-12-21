@@ -1,5 +1,5 @@
 PROG = config.cgi
-SRCS = config.c
+SRCS = config.c cameras.c
 
 PKGS = fcgi
 CFLAGS += $(shell PKG_CONFIG_PATH=$(PKG_CONFIG_PATH) pkg-config --cflags $(PKGS))

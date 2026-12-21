@@ -1,0 +1,285 @@
+#include "cameras.h"
+
+#include <ctype.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+static int copy(char* out, size_t outsz, const char* in) {
+    size_t n = strlen(in);
+    if (n >= outsz)
+        return -1;
+    memcpy(out, in, n + 1);
+    return 0;
+}
+
+static int valid_name(const char* s) {
+    size_t n = strlen(s);
+    if (strcmp(s, "all") == 0) /* MediaMTX's old name of all_others */
+        return 0;
+    return n > 0 && n <= CAMERA_NAME_MAX && strspn(s, "abcdefghijklmnopqrstuvwxyz0123456789") == n;
+}
+
+static int valid_port(const char* s) {
+    size_t n = strlen(s);
+    if (n == 0 || n > 5 || strspn(s, "0123456789") != n)
+        return 0;
+    int port = atoi(s);
+    return port > 0 && port <= 65535;
+}
+
+static int valid_host(const char* s) {
+    size_t n;
+    if (*s == '[') {
+        n = strspn(s + 1, "0123456789abcdefABCDEF:.");
+        if (n < 2 || s[n + 1] != ']')
+            return 0;
+        s += n + 2;
+    } else {
+        n = strspn(s, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-");
+        if (n == 0 || n > 253 || *s == '-' || *s == '.')
+            return 0;
+        s += n;
+    }
+    return *s == '\0' || (*s == ':' && valid_port(s + 1));
+}
+
+static int valid_codec(const char* s) {
+    return !*s || strcmp(s, "h264") == 0 || strcmp(s, "h265") == 0;
+}
+
+static int parse_fps(const char* s) {
+    size_t n = strlen(s);
+    if (n == 0)
+        return 0;
+    if (n > 3 || strspn(s, "0123456789") != n || atoi(s) > CAMERA_FPS_MAX)
+        return -1;
+    return atoi(s);
+}
+
+static int unreserved(unsigned char c) {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || (c && strchr("-._~", c));
+}
+
+/* Only what encode() writes: anything else in the file is damage. */
+static int valid_encoded(const char* s) {
+    for (; *s; s++) {
+        if (*s == '%') {
+            if (!isxdigit((unsigned char)s[1]) || !isxdigit((unsigned char)s[2]))
+                return 0;
+            s += 2;
+        } else if (!unreserved((unsigned char)*s)) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static int encode(const char* in, char* out, size_t outsz) {
+    size_t o = 0;
+    for (; *in; in++) {
+        unsigned char c    = (unsigned char)*in;
+        size_t        need = unreserved(c) ? 1 : 3;
+        if (o + need >= outsz)
+            return -1;
+        if (need == 1)
+            out[o] = (char)c;
+        else
+            snprintf(out + o, outsz - o, "%%%02X", c);
+        o += need;
+    }
+    out[o] = '\0';
+    return 0;
+}
+
+void camera_decode(const char* in, char* out, size_t outsz) {
+    size_t o = 0;
+    while (*in && o + 1 < outsz) {
+        if (in[0] == '%' && isxdigit((unsigned char)in[1]) && isxdigit((unsigned char)in[2])) {
+            const char hex[3] = {in[1], in[2], '\0'};
+            out[o++]          = (char)strtol(hex, NULL, 16);
+            in += 3;
+        } else {
+            out[o++] = *in++;
+        }
+    }
+    out[o] = '\0';
+}
+
+static int has_control(const char* s) {
+    for (; *s; s++)
+        if ((unsigned char)*s < 0x20 || *s == 0x7f)
+            return 1;
+    return 0;
+}
+
+static int parse_line(char* line, camera_t* cam) {
+    char* field[7];
+    int   n = 0;
+    line[strcspn(line, "\r\n")] = '\0';
+    for (char* p = line; p && n < 7; n++) {
+        field[n] = p;
+        p        = strchr(p, '\t');
+        if (p)
+            *p++ = '\0';
+        else if (n < 6)
+            return 0;
+    }
+    memset(cam, 0, sizeof(*cam));
+    cam->fps   = parse_fps(field[5]);
+    cam->audio = strcmp(field[6], "1") == 0;
+    return valid_name(field[0]) && valid_host(field[1]) && valid_encoded(field[2]) && valid_encoded(field[3]) &&
+           valid_codec(field[4]) && cam->fps >= 0 && copy(cam->name, sizeof(cam->name), field[0]) == 0 &&
+           copy(cam->host, sizeof(cam->host), field[1]) == 0 && copy(cam->user, sizeof(cam->user), field[2]) == 0 &&
+           copy(cam->pass, sizeof(cam->pass), field[3]) == 0 && copy(cam->codec, sizeof(cam->codec), field[4]) == 0;
+}
+
+int cameras_load(const char* path, camera_t* cams, int max) {
+    FILE* f = fopen(path, "r");
+    if (!f)
+        return errno == ENOENT ? 0 : -1;
+    char line[2048];
+    int  count = 0;
+    while (count < max && fgets(line, sizeof(line), f))
+        if (line[0] != '#' && parse_line(line, &cams[count]) && cameras_find(cams, count, cams[count].name) < 0)
+            count++;
+    int failed = ferror(f);
+    fclose(f);
+    return failed ? -1 : count;
+}
+
+int cameras_save(const char* path, const camera_t* cams, int count) {
+    char tmp[512];
+    if (snprintf(tmp, sizeof(tmp), "%s.tmp", path) >= (int)sizeof(tmp))
+        return -1;
+    unlink(tmp); /* so the mode below is the one it gets */
+    int fd = open(tmp, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+    if (fd < 0)
+        return -1;
+    FILE* f = fdopen(fd, "w");
+    if (!f) {
+        close(fd);
+        unlink(tmp);
+        return -1;
+    }
+    fputs("# Cameras from the Cameras page: name, address, user, password, codec, fps, audio\n", f);
+    for (int i = 0; i < count; i++) {
+        const camera_t* c = &cams[i];
+        fprintf(f, "%s\t%s\t%s\t%s\t%s\t%d\t%d\n", c->name, c->host, c->user, c->pass, c->codec, c->fps, c->audio);
+    }
+    int ok = fflush(f) == 0 && fsync(fd) == 0;
+    ok     = fclose(f) == 0 && ok;
+    if (!ok || rename(tmp, path) != 0) {
+        unlink(tmp);
+        return -1;
+    }
+    return 0;
+}
+
+int cameras_find(const camera_t* cams, int count, const char* name) {
+    for (int i = 0; i < count; i++)
+        if (strcmp(cams[i].name, name) == 0)
+            return i;
+    return -1;
+}
+
+const char* camera_from_form(const camera_form_t* form, const camera_t* saved, camera_t* cam) {
+    memset(cam, 0, sizeof(*cam));
+    if (!valid_name(form->name) || copy(cam->name, sizeof(cam->name), form->name) != 0)
+        return "The name can have only lowercase letters and digits, 32 at most, and cannot be \"all\".";
+    if (!valid_host(form->host) || copy(cam->host, sizeof(cam->host), form->host) != 0)
+        return "The address must be an IP address or a host name, with :port if it is not 554.";
+    if (has_control(form->user) || has_control(form->pass))
+        return "The user name and password cannot have line breaks or tabs.";
+    if (encode(form->user, cam->user, sizeof(cam->user)) != 0)
+        return "The user name is too long.";
+    if (encode(form->pass, cam->pass, sizeof(cam->pass)) != 0)
+        return "The password is too long.";
+    if (!*form->pass && saved && *saved->pass) {
+        /* The saved password goes only where it went before: otherwise a new
+         * address would be a way to have it sent somewhere and read there. */
+        if (strcmp(cam->host, saved->host) != 0 || strcmp(cam->user, saved->user) != 0)
+            return "Type the password again when you change the address or the user name.";
+        memcpy(cam->pass, saved->pass, sizeof(cam->pass));
+    }
+    if (!*cam->user != !*cam->pass)
+        return "Fill in both the user name and the password.";
+    if (!valid_codec(form->codec) || copy(cam->codec, sizeof(cam->codec), form->codec) != 0)
+        return "The codec must be H.264 or H.265.";
+    cam->fps = parse_fps(form->fps);
+    if (cam->fps < 0)
+        return "The frame rate must be a number up to 240, or empty.";
+    cam->audio = strcmp(form->audio, "1") == 0;
+    return NULL;
+}
+
+int camera_url(const camera_t* cam, char* out, size_t outsz) {
+    char fps[24] = "";
+    if (cam->fps > 0)
+        snprintf(fps, sizeof(fps), "&fps=%d", cam->fps);
+    int n = snprintf(out,
+                     outsz,
+                     "rtsp://%s%s%s%s%s/axis-media/media.amp?audio=%d%s%s%s",
+                     cam->user,
+                     *cam->user ? ":" : "",
+                     cam->pass,
+                     *cam->user ? "@" : "",
+                     cam->host,
+                     cam->audio,
+                     *cam->codec ? "&videocodec=" : "",
+                     cam->codec,
+                     fps);
+    return n > 0 && (size_t)n < outsz ? 0 : -1;
+}
+
+void cameras_print_env(FILE* out, const camera_t* cams, int count) {
+    for (int i = 0; i < count; i++) {
+        char url[2048], upper[CAMERA_NAME_MAX + 1];
+        if (camera_url(&cams[i], url, sizeof(url)) != 0)
+            continue;
+        size_t n = 0;
+        for (; cams[i].name[n]; n++)
+            upper[n] = (char)toupper((unsigned char)cams[i].name[n]);
+        upper[n] = '\0';
+        /* UDP loses packets from the device's own sensor (see README). */
+        fprintf(out, "MTX_PATHS_%s_SOURCE=%s\nMTX_PATHS_%s_RTSPTRANSPORT=tcp\n", upper, url, upper);
+    }
+}
+
+int yaml_has_path(const char* yaml_file, const char* name) {
+    FILE* f = fopen(yaml_file, "r");
+    if (!f)
+        return 0;
+    char   line[1024];
+    int    in_paths = 0, found = 0;
+    size_t indent = 0, len = strlen(name);
+    while (!found && fgets(line, sizeof(line), f)) {
+        size_t      n = strspn(line, " ");
+        const char* p = line + n;
+        if (*p == '#' || *p == '\r' || *p == '\n' || *p == '\0')
+            continue;
+        if (n == 0) {
+            in_paths = strncmp(p, "paths:", 6) == 0;
+            indent   = 0;
+            continue;
+        }
+        if (!in_paths)
+            continue;
+        if (indent == 0)
+            indent = n;
+        if (n != indent)
+            continue;
+        char quote = *p == '"' || *p == '\'' ? *p++ : '\0';
+        if (strncmp(p, name, len) == 0) {
+            p += len;
+            if (quote && *p == quote)
+                p++;
+            found = *p == ':';
+        }
+    }
+    fclose(f);
+    return found;
+}

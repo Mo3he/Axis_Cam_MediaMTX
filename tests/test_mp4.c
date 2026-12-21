@@ -530,6 +530,14 @@ static int test_validate_config(void) {
     return 0;
 }
 
+static int test_path_ready(void) {
+    const char* list = "{\"items\":[{\"name\":\"cam10\",\"ready\":true},{\"name\":\"cam1\",\"ready\":false,\"tracks\":[]},"
+                       "{\"name\":\"last\",\"ready\":true}]}";
+    CHECK(path_ready(list, "cam10") && path_ready(list, "last"));
+    CHECK(!path_ready(list, "cam1") && !path_ready(list, "cam") && !path_ready(list, "none"));
+    return 0;
+}
+
 int main(void) {
     if (test_url_helpers())      return 1;
     if (test_same_origin())      return 1;
@@ -545,6 +553,7 @@ int main(void) {
     if (test_get_record_base_unset()) return 1;
     if (test_looks_like_config()) return 1;
     if (test_validate_config())  return 1;
+    if (test_path_ready())       return 1;
     printf("all %d checks passed\n", tests_run);
     return 0;
 }

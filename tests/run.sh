@@ -10,7 +10,10 @@ cc=${CC:-cc}
 out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
 "$cc" -Wall -Wextra -Werror -O1 -g -fsanitize=address,undefined \
-	-Itests/fcgi_stub tests/test_mp4.c -o "$out/test_mp4"
+	-Itests/fcgi_stub tests/test_mp4.c app/cameras.c -o "$out/test_mp4"
 "$out/test_mp4"
+"$cc" -D_GNU_SOURCE -Wall -Wextra -Werror -O1 -g -fsanitize=address,undefined \
+	tests/test_cameras.c app/cameras.c -o "$out/test_cameras"
+"$out/test_cameras"
 ruby tests/test_defaults.rb
 node tests/test_logins.js

@@ -43,6 +43,8 @@ router" that routes media streams from one end to the other.
 - **Built-in web configuration editor:** edit `mediamtx.yml` directly from the
   browser with YAML syntax highlighting, then save and restart the server to
   apply changes. No SSH or SFTP needed.
+- **Cameras page:** add, change and remove Axis cameras without writing YAML.
+  Their passwords are kept apart from the configuration and never shown again.
 - **Live view page:** lists the stream paths in your configuration with
   one-click links to MediaMTX's built-in HLS and WebRTC players and copyable
   RTSP URLs.
@@ -114,10 +116,30 @@ page provides a full editor for `mediamtx.yml`:
 The editor is admin-access only and authenticates against the device user pool,
 the same as VAPIX.
 
+### Adding cameras without YAML
+
+The **Cameras** page (`https://<device ip>/local/MediaMTX/cameras.html`) adds
+Axis cameras by address, user name and password, with a choice of video codec,
+frame rate and audio. Each one becomes a path with the name you give it, for
+example `rtsp://<device ip>:8554/front`. Changes take effect when MediaMTX
+restarts: the page has a button for it, so you can add several cameras first.
+It then shows which of them deliver video.
+
+- Names have lowercase letters and digits only, because of how MediaMTX reads
+  settings from its environment. Up to 32 cameras.
+- The cameras are stored in a file of their own that only the app can read, not
+  in `mediamtx.yml`, and are handed to MediaMTX when it starts. The page never
+  shows a saved password. To change a camera's address or user name, type its
+  password again.
+- Settings under `pathDefaults`, such as `record`, apply to these cameras too.
+- Cameras already written in `mediamtx.yml` go on working and are changed there.
+  If both have a path of the same name, the address from the Cameras page is
+  used.
+
 ### Special characters in camera passwords
 
-In a `source` URL such as `rtsp://user:password@192.168.1.50/...`, some
-characters in the user name or password must be percent-encoded, or MediaMTX
+The Cameras page takes any password as it is. In `mediamtx.yml`, in a `source`
+URL such as `rtsp://user:password@192.168.1.50/...`, some characters in the user name or password must be percent-encoded, or MediaMTX
 refuses the URL (`'source': not a valid URL`). These work as they are:
 letters, digits and `- . _ ~ ! $ & ' ( ) * + , ; = : @`. Everything else must be
 encoded, for example:
@@ -215,7 +237,7 @@ otherwise stay on `fmp4`.
 ## Viewing live streams
 
 The **Live** page (`https://<device ip>/local/MediaMTX/live.html`) lists every
-path in the configuration with links to MediaMTX's built-in HLS and WebRTC
+camera and path in the configuration with links to MediaMTX's built-in HLS and WebRTC
 players and a copyable RTSP URL. The players are served by MediaMTX itself on
 their own ports (8888 for HLS, 8889 for WebRTC by default), so they open in a new
 tab; make sure those ports are reachable from your browser.

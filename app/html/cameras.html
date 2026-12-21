@@ -1,0 +1,339 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MediaMTX Cameras</title>
+<style>
+  :root { color-scheme: light dark; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    display: flex;
+    flex-direction: column;
+    height: 100vh;
+  }
+  header {
+    padding: 10px 14px;
+    border-bottom: 1px solid rgba(128,128,128,.35);
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+  header h1 { font-size: 15px; margin: 0; font-weight: 600; }
+  header .sub { font-size: 12px; opacity: .65; }
+  header nav { margin-left: auto; display: flex; gap: 4px; }
+  header nav a {
+    font-size: 12.5px;
+    text-decoration: none;
+    color: inherit;
+    padding: 5px 10px;
+    border: 1px solid rgba(128,128,128,.5);
+    border-radius: 6px;
+  }
+  header nav a.active { background: rgba(128,128,128,.18); font-weight: 600; }
+  header nav a:hover { background: rgba(128,128,128,.12); }
+  .toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 10px 14px;
+    border-bottom: 1px solid rgba(128,128,128,.35);
+    align-items: center;
+  }
+  button, a.btn {
+    font: inherit;
+    font-size: 12.5px;
+    padding: 6px 12px;
+    border: 1px solid rgba(128,128,128,.5);
+    border-radius: 6px;
+    background: rgba(128,128,128,.08);
+    cursor: pointer;
+    color: inherit;
+    text-decoration: none;
+    display: inline-block;
+  }
+  button:hover, a.btn:hover { background: rgba(128,128,128,.18); }
+  #status { margin-left: auto; font-size: 12.5px; min-height: 18px; }
+  .ok { color: #2a9d4a; }
+  .err { color: #d9534f; }
+  main { flex: 1 1 auto; overflow: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: left; padding: 8px 14px; border-bottom: 1px solid rgba(128,128,128,.2); }
+  th { position: sticky; top: 0; background: Canvas; font-weight: 600; font-size: 12px; opacity: .8; }
+  tr:hover td { background: rgba(128,128,128,.08); }
+  td.name { font-weight: 600; }
+  td button { margin-right: 6px; }
+  .empty, .note { padding: 14px; font-size: 13px; opacity: .7; }
+  .note { border-bottom: 1px solid rgba(128,128,128,.2); }
+  button.primary { border-color: #2d7; background: #2d7; color: #062; font-weight: 600; }
+  button:disabled { opacity: .5; cursor: default; }
+  #pending {
+    display: none;
+    margin: 10px 14px 0;
+    padding: 8px 10px;
+    border: 1px solid #e94;
+    border-radius: 6px;
+    font-size: 13px;
+  }
+  #pending.open { display: block; }
+  #pending button { margin-left: 8px; }
+  form { display: none; padding: 14px; border-bottom: 1px solid rgba(128,128,128,.35); }
+  form.open { display: block; }
+  form h2 { font-size: 14px; margin: 0 0 10px; }
+  .fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 12px; max-width: 960px; }
+  .fields label { display: block; font-size: 12.5px; font-weight: 600; }
+  .fields input[type=text], .fields input[type=password], .fields input[type=number], .fields select {
+    display: block;
+    width: 100%;
+    margin-top: 4px;
+    padding: 6px 8px;
+    font: inherit;
+    font-weight: 400;
+    border: 1px solid rgba(128,128,128,.5);
+    border-radius: 6px;
+    background: Field;
+    color: FieldText;
+  }
+  .fields small { display: block; margin-top: 3px; font-weight: 400; opacity: .7; }
+  .fields .check { align-self: center; }
+  .actions { margin-top: 12px; display: flex; gap: 8px; align-items: center; }
+  #formError { font-size: 13px; }
+</style>
+</head>
+<body>
+  <header>
+    <h1>MediaMTX Cameras</h1>
+    <span class="sub">Cameras this server pulls video from</span>
+    <nav>
+      <a href="index.html">Configuration</a>
+      <a href="cameras.html" class="active">Cameras</a>
+      <a href="live.html">Live</a>
+      <a href="recordings.html">Recordings</a>
+    </nav>
+  </header>
+
+  <div class="toolbar">
+    <button id="add" class="primary">Add camera</button>
+    <button id="reload">Refresh</button>
+    <span id="status"></span>
+  </div>
+
+  <main>
+    <div id="pending" role="status">
+      Changes are saved. Restart MediaMTX to use them; every stream stops for a few seconds.
+      <button id="restart">Restart now</button>
+    </div>
+
+    <form id="form" autocomplete="off">
+      <h2 id="formTitle"></h2>
+      <div class="fields">
+        <label>Name
+          <input type="text" name="name" required maxlength="32" pattern="[a-z0-9]+" autocapitalize="off" spellcheck="false">
+          <small>Lowercase letters and digits. It is the stream's address: rtsp://&lt;device&gt;:8554/name</small>
+        </label>
+        <label>Address
+          <input type="text" name="host" required maxlength="260" placeholder="192.168.1.50" autocapitalize="off" spellcheck="false">
+          <small>The Axis camera's IP address or host name. 127.0.0.1 is this device.</small>
+        </label>
+        <label>User name
+          <input type="text" name="user" maxlength="128" autocomplete="off" autocapitalize="off" spellcheck="false">
+          <small>An account with view-only rights is enough.</small>
+        </label>
+        <label>Password
+          <input type="password" name="password" maxlength="255" autocomplete="new-password">
+          <small id="passHint"></small>
+        </label>
+        <label>Video codec
+          <select name="codec">
+            <option value="">Camera default</option>
+            <option value="h264">H.264</option>
+            <option value="h265">H.265</option>
+          </select>
+          <small>H.264 plays in every browser.</small>
+        </label>
+        <label>Frame rate
+          <input type="number" name="fps" min="1" max="240" placeholder="Camera default">
+          <small>Frames per second. Empty: the camera's own setting.</small>
+        </label>
+        <label class="check"><input type="checkbox" name="audio" value="1"> Audio
+          <small>Only if the camera has audio turned on.</small>
+        </label>
+      </div>
+      <div class="actions">
+        <button type="submit" class="primary">Save</button>
+        <button type="button" id="cancel">Cancel</button>
+        <span id="formError" class="err" role="alert"></span>
+      </div>
+    </form>
+
+    <table id="table">
+      <thead>
+        <tr><th>Name</th><th>Address</th><th>User</th><th>Video</th><th>Audio</th><th>State</th><th></th></tr>
+      </thead>
+      <tbody id="rows"></tbody>
+    </table>
+    <div class="empty" id="empty" style="display:none">No cameras yet. Click Add camera.</div>
+    <div class="note">
+      Passwords are kept in a file only this app can read, and are never shown again. Cameras written in
+      <code>mediamtx.yml</code> are not listed here: change them on the Configuration page.
+    </div>
+  </main>
+
+  <script>
+    const statusEl = document.getElementById('status');
+    const rows = document.getElementById('rows');
+    const form = document.getElementById('form');
+    const formError = document.getElementById('formError');
+    const pending = document.getElementById('pending');
+    const addButton = document.getElementById('add');
+    let editing = null; // the camera being changed, or null when adding
+
+    function setStatus(msg, kind) {
+      statusEl.textContent = msg;
+      statusEl.className = kind || '';
+    }
+
+    async function answer(res) {
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok || !body.ok) throw new Error(body.error || 'HTTP ' + res.status);
+      return body;
+    }
+
+    const post = (action, fields) => fetch('config.cgi?action=' + action, {
+      method: 'POST',
+      body: new URLSearchParams(fields)
+    }).then(answer);
+
+    const CODECS = { h264: 'H.264', h265: 'H.265' };
+
+    function cell(tr, text, className) {
+      const td = document.createElement('td');
+      td.textContent = text;
+      td.className = className || '';
+      tr.appendChild(td);
+      return td;
+    }
+
+    function button(parent, text, onclick) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = text;
+      b.onclick = onclick;
+      parent.appendChild(b);
+    }
+
+    function stateOf(cam, waiting) {
+      if (cam.inYaml) return ['Also in mediamtx.yml: this address is used', 'err'];
+      if (cam.ready) return ['Receiving video', 'ok'];
+      if (waiting) return ['After a restart', ''];
+      return cam.ready === false ? ['No video: check the address and login', 'err'] : ['Unknown', ''];
+    }
+
+    async function load() {
+      try {
+        const list = await fetch('config.cgi?action=cameras', { cache: 'no-store' }).then(answer);
+        pending.classList.toggle('open', list.pending);
+        rows.textContent = '';
+        for (const cam of list.cameras) {
+          const tr = document.createElement('tr');
+          cell(tr, cam.name, 'name');
+          cell(tr, cam.host);
+          cell(tr, cam.user);
+          cell(tr, (CODECS[cam.codec] || 'Default') + (cam.fps ? ', ' + cam.fps + ' fps' : ''));
+          cell(tr, cam.audio ? 'On' : 'Off');
+          cell(tr, ...stateOf(cam, list.pending));
+          const actions = cell(tr, '');
+          button(actions, 'Edit', () => openForm(cam));
+          button(actions, 'Remove', () => remove(cam));
+          rows.appendChild(tr);
+        }
+        document.getElementById('empty').style.display = list.cameras.length ? 'none' : 'block';
+        addButton.disabled = list.cameras.length >= list.max;
+        setStatus(list.cameras.length + ' of ' + list.max + ' cameras', 'ok');
+        return list;
+      } catch (e) {
+        setStatus('Load failed: ' + e.message, 'err');
+        return null;
+      }
+    }
+
+    function openForm(cam) {
+      editing = cam;
+      form.reset();
+      formError.textContent = '';
+      document.getElementById('formTitle').textContent = cam ? 'Edit ' + cam.name : 'Add camera';
+      document.getElementById('passHint').textContent = cam && cam.hasPassword
+        ? 'A password is saved. Leave empty to keep it; type it again if you change the address or user name.'
+        : 'Any characters.';
+      form.elements.name.readOnly = !!cam;
+      if (cam) {
+        for (const key of ['name', 'host', 'user', 'codec']) form.elements[key].value = cam[key];
+        form.elements.fps.value = cam.fps || '';
+        form.elements.audio.checked = cam.audio;
+      } else {
+        form.elements.codec.value = 'h264';
+      }
+      form.classList.add('open');
+      form.elements[cam ? 'host' : 'name'].focus();
+    }
+
+    function closeForm() {
+      form.classList.remove('open');
+      form.reset(); // no typed password left in the page
+      editing = null;
+    }
+
+    form.onsubmit = async (e) => {
+      e.preventDefault();
+      formError.textContent = '';
+      const fields = new FormData(form);
+      fields.set('mode', editing ? 'edit' : 'add');
+      try {
+        await post('camera-save', fields);
+        closeForm();
+        await load();
+      } catch (err) {
+        formError.textContent = err.message;
+      }
+    };
+
+    async function remove(cam) {
+      if (!confirm('Remove ' + cam.name + '? Its recordings are kept.')) return;
+      try {
+        await post('camera-delete', { name: cam.name });
+        if (editing && editing.name === cam.name) closeForm();
+        await load();
+      } catch (e) {
+        setStatus('Remove failed: ' + e.message, 'err');
+      }
+    }
+
+    document.getElementById('restart').onclick = async (e) => {
+      const b = e.target;
+      b.disabled = true;
+      try {
+        await post('restart', {});
+        // Cameras take a few seconds to connect.
+        for (let i = 0; i < 8; i++) {
+          setStatus('Restarting...');
+          await new Promise((r) => setTimeout(r, 1500));
+          const list = await load();
+          if (list && !list.pending && list.cameras.every((c) => c.ready)) break;
+        }
+      } catch (err) {
+        setStatus('Restart failed: ' + err.message, 'err');
+      } finally {
+        b.disabled = false;
+      }
+    };
+
+    addButton.onclick = () => openForm(null);
+    document.getElementById('cancel').onclick = closeForm;
+    document.getElementById('reload').onclick = load;
+    load();
+  </script>
+<footer style="text-align:center;font-size:12px;opacity:.7;margin:24px 0 16px">Source code and licenses: <a href="https://github.com/Mo3he/Axis_Cam_MediaMTX" target="_blank" rel="noopener" style="color:inherit">github.com/Mo3he/Axis_Cam_MediaMTX</a></footer>
+</body>
+</html>
