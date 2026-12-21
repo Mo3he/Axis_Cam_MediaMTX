@@ -139,9 +139,9 @@ It then shows which of them deliver video.
 ### Special characters in camera passwords
 
 The Cameras page takes any password as it is. In `mediamtx.yml`, in a `source`
-URL such as `rtsp://user:password@192.168.1.50/...`, some characters in the user name or password must be percent-encoded, or MediaMTX
-refuses the URL (`'source': not a valid URL`). These work as they are:
-letters, digits and `- . _ ~ ! $ & ' ( ) * + , ; = : @`. Everything else must be
+URL such as `rtsp://user:password@192.168.1.50/...`, some characters in the
+user name or password must be percent-encoded, or MediaMTX refuses the URL
+(`'source': not a valid URL`). These work as they are: letters, digits and `- . _ ~ ! $ & ' ( ) * + , ; = : @`. Everything else must be
 encoded, for example:
 
 | Character | Write | Character | Write |
