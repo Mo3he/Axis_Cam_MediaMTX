@@ -5,8 +5,9 @@ links to its full release notes on GitHub.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
-## Unreleased
+## 1.23.0 - 2026-12-21
 
+- Update to upstream 1.23.0.
 - MediaMTX's own web UI (new in 1.23.0) is included, off by default. It runs on
   port 8050 (HTTPS) with a MediaMTX user of its own; the README explains how to
   turn it on. The app's Live and Recordings pages stay as they are.
