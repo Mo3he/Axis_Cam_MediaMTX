@@ -69,7 +69,7 @@ authInternalUsers:
     ips: []
     # Permissions.
     permissions:
-      # Available actions are: publish, read, playback, api, metrics, pprof.
+      # Available actions are: publish, read, playback, api, metrics, pprof, ui.
       - action: publish
         # Paths can be set to further restrict access to a specific path.
         # An empty path means any path.
@@ -104,12 +104,6 @@ authHTTPAddress:
 # openssl s_client -connect auth_http_domain:443 </dev/null 2>/dev/null | sed -n '/BEGIN/,/END/p' > server.crt
 # openssl x509 -in server.crt -noout -fingerprint -sha256 | cut -d "=" -f2 | tr -d ':'
 authHTTPFingerprint:
-# Actions to exclude from HTTP-based authentication.
-# Format is the same as the one of user permissions.
-authHTTPExclude:
-  - action: api
-  - action: metrics
-  - action: pprof
 
 # JWT-based authentication.
 # Users have to log in through an external identity server and obtain a JWT.
@@ -135,13 +129,49 @@ authJWTJWKS:
 authJWTJWKSFingerprint:
 # name of the claim that contains permissions.
 authJWTClaimKey: mediamtx_permissions
-# Actions to exclude from JWT-based authentication.
-# Format is the same as the one of user permissions.
-authJWTExclude: []
 # Expected issuer (iss) claim in the JWT. Leave empty to skip validation.
 authJWTIssuer:
 # Expected audience (aud) claim in the JWT. Leave empty to skip validation.
 authJWTAudience:
+
+###############################################
+# Global settings -> Web UI
+
+# Enable MediaMTX's own Web UI, on https://<device ip>:8050. This is not the
+# settings page of this application and does not use the device's accounts.
+# Off here so a camera does not open port 8050 unless it is asked to. To use it,
+# set "ui" and "pprof" to true (it also needs "api" and "playback", already on)
+# and add a user with a password to authInternalUsers above: see the README.
+ui: false
+# Address of the TCP/HTTPS listener, with a fixed port. When MoQ is enabled,
+# the same address is used for the UDP/HTTP3 listener serving WebTransport at /moq.
+uiAddress: :8050
+# Paths to the TLS private key and certificate. With the default pair,
+# a self-signed certificate and key are generated if the files are missing.
+uiServerKey: auto.key
+uiServerCert: auto.crt
+# Protocol used by the UI to show live streams: moq, hls or webrtc.
+uiLiveProtocol: webrtc
+# Number of rows and columns on the "All streams" page.
+uiAllStreamsRows: 2
+uiAllStreamsCols: 2
+# MediaMTX host shown by the UI in RTSP, RTMP and SRT instructions.
+# When empty, the host is the one of the UI.
+uiHost: ""
+# Named views in the Streams menu. The name "all" is reserved.
+# Each view defaults to 2 rows and 2 columns. Each path has a name and
+# optional rows and cols spans, each defaulting to 1.
+# To add views, replace the line below with the block under it.
+uiViews: []
+#uiViews:
+#  - name: Lobby
+#    rows: 2
+#    cols: 2
+#    paths:
+#      - name: cam1
+#        rows: 1
+#        cols: 2
+#      - name: cam2
 
 ###############################################
 # Global settings -> Control API
@@ -160,9 +190,6 @@ apiEncryption: false
 apiServerKey: server.key
 # Path to the server certificate.
 apiServerCert: server.crt
-# Allowed CORS origins.
-# Supports wildcards: ['http://*.example.com']
-apiAllowOrigins: ["*"]
 # IPs or CIDRs of proxies placed before the HTTP server.
 # These proxies can use the X-Forwarded-For header to set the real IP of clients,
 # and the X-Forwarded-Proto header to set the original protocol.
@@ -184,9 +211,6 @@ metricsEncryption: false
 metricsServerKey: server.key
 # Path to the server certificate.
 metricsServerCert: server.crt
-# Allowed CORS origins.
-# Supports wildcards: ['http://*.example.com']
-metricsAllowOrigins: ["*"]
 # IPs or CIDRs of proxies placed before the HTTP server.
 # These proxies can use the X-Forwarded-For header to set the real IP of clients,
 # and the X-Forwarded-Proto header to set the original protocol.
@@ -208,9 +232,6 @@ pprofEncryption: false
 pprofServerKey: server.key
 # Path to the server certificate.
 pprofServerCert: server.crt
-# Allowed CORS origins.
-# Supports wildcards: ['http://*.example.com']
-pprofAllowOrigins: ["*"]
 # IPs or CIDRs of proxies placed before the HTTP server.
 # These proxies can use the X-Forwarded-For header to set the real IP of clients,
 # and the X-Forwarded-Proto header to set the original protocol.
@@ -558,6 +579,10 @@ pathDefaults:
   # forward destination. This can be:
   # * rtsp://user:pass@host:port/path -> the stream is forwarded to another RTSP server
   # * rtsps://user:pass@host:port/path -> the stream is forwarded to another RTSP server with RTSPS
+  # * rtsp+http://user:pass@host:port/path -> the stream is forwarded to another RTSP server, with HTTP tunneling
+  # * rtsps+http://user:pass@host:port/path -> the stream is forwarded to another RTSP server, with HTTPS tunneling
+  # * rtsp+ws://user:pass@host:port/path -> the stream is forwarded to another RTSP server, with WebSocket tunneling
+  # * rtsps+ws://user:pass@host:port/path -> the stream is forwarded to another RTSP server, with secure WebSocket tunneling
   # * rtmp://user:pass@host:port/path#streamKey -> the stream is forwarded to another RTMP server
   # * rtmps://user:pass@host:port/path#streamKey -> the stream is forwarded to another RTMP server with RTMPS
   # * srt://host:port?streamid=streamid -> the stream is forwarded to another SRT server

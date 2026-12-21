@@ -26,6 +26,7 @@ with a built-in web interface for editing its configuration.
 - [Recording storage](#recording-storage)
 - [Viewing live streams](#viewing-live-streams)
 - [Viewing recordings](#viewing-recordings)
+- [MediaMTX's own web UI](#mediamtxs-own-web-ui)
 - [Ports & security](#ports--security)
 - [Build from source](#build-from-source)
 - [Links](#links)
@@ -271,6 +272,52 @@ install's user and cannot be written: recording into them fails with
 Save & Restart) say so. Format the card from the device's storage settings, or
 set `recordPath` to a new folder.
 
+## MediaMTX's own web UI
+
+MediaMTX 1.23.0 and later has a [web UI](https://mediamtx.org/docs/features/ui)
+of its own: live streams in a grid, recordings, sessions, and a view of the
+running configuration. It cannot change `mediamtx.yml`; use the app's settings
+page for that. It is off by default. To turn it on:
+
+1. On the settings page, change these three options. The last one keeps the
+   debug port `9999` that `pprof` opens off the network; the UI does not need it.
+   The UI also needs `api` and `playback`, which are already on.
+
+   ```yaml
+   ui: true
+   pprof: true
+   pprofAddress: 127.0.0.1:9999
+   ```
+
+2. Add a user for the UI at the end of the `authInternalUsers` list, with a
+   password of your own. MediaMTX does not use the device's accounts.
+
+   ```yaml
+     - user: uiadmin
+       pass: choose-a-password
+       ips: []
+       permissions:
+         - action: ui
+         - action: api
+         - action: pprof
+         - action: publish
+         - action: read
+         - action: playback
+   ```
+
+3. Click **Save & Restart**, then open `https://<device ip>:8050` and log in
+   with that user. The certificate is self-signed, so the browser warns about it
+   the first time, and once more after each update of the app.
+
+If your configuration comes from an earlier version, it has no `ui` line yet: add
+`ui: true` on a line of its own, for example just above `api:`.
+
+The UI user can also delete recordings, disconnect clients, publish streams and
+use the control API from the network, so do not give it to people who should only
+watch. Live video in the UI uses WebRTC,
+so UDP port `8189` must be reachable too. The app's own Live and Recordings pages
+do not need any of this.
+
 ## Ports & security
 
 These are the ports the bundled configuration actually opens on the device:
@@ -288,6 +335,7 @@ These are the ports the bundled configuration actually opens on the device:
 | RTMP | `1935` | No |
 | SRT | `8890` (UDP) | No |
 | MoQ | `8892` (TCP), `8893` (UDP) | No |
+| MediaMTX web UI | `8050` (HTTPS) | No (see [MediaMTX's own web UI](#mediamtxs-own-web-ui)) |
 | Metrics | `9998` | No |
 | pprof (debug) | `9999` | No |
 
