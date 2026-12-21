@@ -79,9 +79,11 @@
   }
   #pending.open { display: block; }
   #pending button { margin-left: 8px; }
-  form { display: none; padding: 14px; border-bottom: 1px solid rgba(128,128,128,.35); }
-  form.open { display: block; }
-  form h2 { font-size: 14px; margin: 0 0 10px; }
+  #storage { padding: 14px; border-bottom: 1px solid rgba(128,128,128,.35); }
+  #storage h2 { font-size: 14px; margin: 0 0 10px; }
+  #form { display: none; padding: 14px; border-bottom: 1px solid rgba(128,128,128,.35); }
+  #form.open { display: block; }
+  #form h2 { font-size: 14px; margin: 0 0 10px; }
   .fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 12px; max-width: 960px; }
   .fields label { display: block; font-size: 12.5px; font-weight: 600; }
   .fields input[type=text], .fields input[type=password], .fields input[type=number], .fields select {
@@ -160,6 +162,9 @@
         <label class="check"><input type="checkbox" name="audio" value="1"> Audio
           <small>Only if the camera has audio turned on.</small>
         </label>
+        <label class="check"><input type="checkbox" name="record" value="1"> Record
+          <small>All the time, to the disk under Recording storage.</small>
+        </label>
       </div>
       <div class="actions">
         <button type="submit" class="primary">Save</button>
@@ -170,11 +175,28 @@
 
     <table id="table">
       <thead>
-        <tr><th>Name</th><th>Address</th><th>User</th><th>Video</th><th>Audio</th><th>State</th><th></th></tr>
+        <tr><th>Name</th><th>Address</th><th>User</th><th>Video</th><th>Audio</th><th>Recording</th><th>State</th><th></th></tr>
       </thead>
       <tbody id="rows"></tbody>
     </table>
     <div class="empty" id="empty" style="display:none">No cameras yet. Click Add camera.</div>
+    <form id="storage" autocomplete="off">
+      <h2>Recording storage</h2>
+      <div class="fields">
+        <label>Disk
+          <select name="area"></select>
+          <small id="areaHint"></small>
+        </label>
+        <label>Keep for (days)
+          <input type="number" name="days" min="0" max="3650" required>
+          <small>Older recordings are deleted. 0 keeps them until you delete them. Recording stops when the disk is full.</small>
+        </label>
+      </div>
+      <div class="actions">
+        <button type="submit">Save storage</button>
+        <span id="storageError" class="err" role="alert"></span>
+      </div>
+    </form>
     <div class="note">
       Passwords are kept in a file only this app can read, and are never shown again. Cameras written in
       <code>mediamtx.yml</code> are not listed here: change them on the Configuration page.
@@ -188,6 +210,9 @@
     const formError = document.getElementById('formError');
     const pending = document.getElementById('pending');
     const addButton = document.getElementById('add');
+    const storage = document.getElementById('storage');
+    const storageError = document.getElementById('storageError');
+    let storageEdited = false; // a refresh keeps what is being typed
     let editing = null; // the camera being changed, or null when adding
 
     function setStatus(msg, kind) {
@@ -231,10 +256,32 @@
       return cam.ready === false ? ['No video: check the address and login', 'err'] : ['Unknown', ''];
     }
 
+    const gb = (bytes) => (bytes / 1e9).toFixed(1) + ' GB';
+
+    function showStorage(s) {
+      if (storageEdited) return;
+      const area = storage.elements.area;
+      area.textContent = '';
+      const option = (value, text) => area.add(new Option(text, value));
+      if (s.yamlPath) option('', 'As set in mediamtx.yml');
+      else if (!s.area) option('', s.areas.length ? 'Choose a disk' : 'No disk found');
+      if (!s.yamlPath) {
+        for (const a of s.areas) option(a.name, a.name + ', ' + gb(a.free) + ' free of ' + gb(a.total));
+        if (s.area && !s.areas.some((a) => a.name === s.area)) option(s.area, s.area + ' (not found)');
+      }
+      area.value = s.yamlPath ? '' : s.area;
+      area.disabled = !!s.yamlPath;
+      storage.elements.days.value = s.saved ? s.days : 7;
+      document.getElementById('areaHint').textContent = s.yamlPath
+        ? 'recordPath in the configuration decides: ' + s.yamlPath
+        : 'An SD card or the disk of a recorder.';
+    }
+
     async function load() {
       try {
         const list = await fetch('config.cgi?action=cameras', { cache: 'no-store' }).then(answer);
         pending.classList.toggle('open', list.pending);
+        showStorage(list.storage);
         rows.textContent = '';
         for (const cam of list.cameras) {
           const tr = document.createElement('tr');
@@ -243,6 +290,7 @@
           cell(tr, cam.user);
           cell(tr, (CODECS[cam.codec] || 'Default') + (cam.fps ? ', ' + cam.fps + ' fps' : ''));
           cell(tr, cam.audio ? 'On' : 'Off');
+          cell(tr, cam.record ? 'On' : 'Off');
           cell(tr, ...stateOf(cam, list.pending));
           const actions = cell(tr, '');
           button(actions, 'Edit', () => openForm(cam));
@@ -272,6 +320,7 @@
         for (const key of ['name', 'host', 'user', 'codec']) form.elements[key].value = cam[key];
         form.elements.fps.value = cam.fps || '';
         form.elements.audio.checked = cam.audio;
+        form.elements.record.checked = cam.record;
       } else {
         form.elements.codec.value = 'h264';
       }
@@ -296,6 +345,19 @@
         await load();
       } catch (err) {
         formError.textContent = err.message;
+      }
+    };
+
+    storage.oninput = () => { storageEdited = true; };
+    storage.onsubmit = async (e) => {
+      e.preventDefault();
+      storageError.textContent = '';
+      try {
+        await post('storage-save', { area: storage.elements.area.value, days: storage.elements.days.value });
+        storageEdited = false;
+        await load();
+      } catch (err) {
+        storageError.textContent = err.message;
       }
     };
 

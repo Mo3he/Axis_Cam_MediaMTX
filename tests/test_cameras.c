@@ -20,7 +20,7 @@ static int tests_run = 0;
 
 static const char* form(camera_t* cam, const camera_t* saved, const char* name, const char* host, const char* user,
                         const char* pass, const char* codec, const char* fps, const char* audio) {
-    const camera_form_t f = {name, host, user, pass, codec, fps, audio};
+    const camera_form_t f = {name, host, user, pass, codec, fps, audio, "0"};
     return camera_from_form(&f, saved, cam);
 }
 
@@ -87,13 +87,14 @@ static int test_file(void) {
     /* Damaged lines are left out, and a line never makes a second variable. */
     FILE* f = fopen(path, "w");
     CHECK(f != NULL);
-    fputs("a\th\tu\tp\t\t0\t1\nb\th\tu\tp;x\t\t0\t1\nc\th\tu\na\th2\tu\tp\t\t0\t1\n\nd\th\tu\t%zz\t\t0\t1\ne\th\t\t\t\t0\t0\n", f);
+    fputs("a\th\tu\tp\t\t0\t1\t1\nb\th\tu\tp;x\t\t0\t1\t0\nc\th\tu\na\th2\tu\tp\t\t0\t1\t0\n\nd\th\tu\t%zz\t\t0\t1\t0\ne\th\t\t\t\t0\t0\t0\n", f);
     fclose(f);
     CHECK(cameras_load(path, b, CAMERAS_MAX) == 2);
     CHECK(!strcmp(b[0].host, "h") && !strcmp(b[1].name, "e"));
+    CHECK(b[0].record && !b[1].record);
     char   env[512] = "";
     FILE*  m        = fmemopen(env, sizeof(env), "w");
-    cameras_print_env(m, b, 2);
+    cameras_print_env(m, b, 2, NULL, 0);
     fclose(m);
     CHECK(!strcmp(env, "MTX_PATHS_A_SOURCE=rtsp://u:p@h/axis-media/media.amp?audio=1\nMTX_PATHS_A_RTSPTRANSPORT=tcp\n"
                        "MTX_PATHS_E_SOURCE=rtsp://h/axis-media/media.amp?audio=0\nMTX_PATHS_E_RTSPTRANSPORT=tcp\n"));
@@ -107,6 +108,53 @@ static int test_file(void) {
     CHECK(!yaml_has_path(path, "source") && !yaml_has_path(path, "inner") && !yaml_has_path(path, "c"));
     unlink(path);
     rmdir(dir);
+    return 0;
+}
+
+static const char* env_of(const camera_t* cam, const storage_t* storage, int yaml_path) {
+    static char env[1024];
+    memset(env, 0, sizeof(env));
+    FILE* m = fmemopen(env, sizeof(env), "w");
+    cameras_print_env(m, cam, 1, storage, yaml_path);
+    fclose(m);
+    return env;
+}
+
+static int test_storage(void) {
+    storage_t s, t;
+    char      base[256], dir[] = "/tmp/test_stor_XXXXXX", path[64];
+    CHECK(!storage_from_form("SD_DISK", "7", &s) && !strcmp(s.area, "SD_DISK") && s.days == 7);
+    storage_base(&s, base, sizeof(base));
+    CHECK(!strcmp(base, "/var/spool/storage/areas/SD_DISK/root/MediaMTX/recordings"));
+    const char* areas[] = {"..", "a/b", ".", "a b", "a%path", "a\n", "a\t"};
+    for (size_t i = 0; i < sizeof(areas) / sizeof(*areas); i++)
+        CHECK(storage_from_form(areas[i], "7", &t));
+    const char* days[] = {"", "-1", "3651", "1x", "99999", "1.5"};
+    for (size_t i = 0; i < sizeof(days) / sizeof(*days); i++)
+        CHECK(storage_from_form("SD_DISK", days[i], &t));
+
+    CHECK(mkdtemp(dir) != NULL);
+    snprintf(path, sizeof(path), "%s/s.tsv", dir);
+    CHECK(!storage_load(path, &t) && !*t.area);
+    CHECK(storage_save(path, &s) == 0 && storage_load(path, &t) && !strcmp(t.area, "SD_DISK") && t.days == 7);
+    FILE* f = fopen(path, "w");
+    CHECK(f != NULL);
+    fputs("../x\t7\n", f);
+    fclose(f);
+    CHECK(!storage_load(path, &t) && !*t.area && !t.days);
+    unlink(path);
+    rmdir(dir);
+
+    camera_t c;
+    CHECK(!form(&c, NULL, "a", "h", "", "", "", "", ""));
+    CHECK(!strstr(env_of(&c, &s, 0), "RECORD"));
+    c.record = 1;
+    CHECK(strstr(env_of(&c, &s, 0), "MTX_PATHS_A_RECORD=yes\nMTX_PATHS_A_RECORDPATH=/var/spool/storage/areas/SD_DISK/root/"
+                                    "MediaMTX/recordings/%path/%Y-%m-%d_%H-%M-%S-%f_%z\nMTX_PATHS_A_RECORDDELETEAFTER=168h\n"));
+    CHECK(!strstr(env_of(&c, NULL, 0), "RECORD")); /* no disk: not recorded */
+    CHECK(strstr(env_of(&c, NULL, 1), "RECORD=yes") && !strstr(env_of(&c, NULL, 1), "RECORDPATH"));
+    CHECK(!strstr(env_of(&c, NULL, 1), "DELETEAFTER"));
+    CHECK(strstr(env_of(&c, &s, 1), "DELETEAFTER=168h") && !strstr(env_of(&c, &s, 1), "RECORDPATH"));
     return 0;
 }
 
@@ -127,10 +175,10 @@ int main(int argc, char** argv) {
             form(&c[1], NULL, "2nd", "[::1]:18555", "u", "p", "", "", "0") ||
             form(&c[2], NULL, "open", "cam.lan", "", "", "h265", "", "0"))
             return 1;
-        cameras_print_env(stdout, c, 3);
+        cameras_print_env(stdout, c, 3, NULL, 0);
         return 0;
     }
-    if (test_form() || test_file() || test_decode())
+    if (test_form() || test_file() || test_storage() || test_decode())
         return 1;
     printf("cameras.c: all %d checks passed\n", tests_run);
     return 0;

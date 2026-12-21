@@ -117,20 +117,21 @@ static int has_control(const char* s) {
 }
 
 static int parse_line(char* line, camera_t* cam) {
-    char* field[7];
+    char* field[8];
     int   n = 0;
     line[strcspn(line, "\r\n")] = '\0';
-    for (char* p = line; p && n < 7; n++) {
+    for (char* p = line; p && n < 8; n++) {
         field[n] = p;
         p        = strchr(p, '\t');
         if (p)
             *p++ = '\0';
-        else if (n < 6)
+        else if (n < 7)
             return 0;
     }
     memset(cam, 0, sizeof(*cam));
-    cam->fps   = parse_fps(field[5]);
-    cam->audio = strcmp(field[6], "1") == 0;
+    cam->fps    = parse_fps(field[5]);
+    cam->audio  = strcmp(field[6], "1") == 0;
+    cam->record = strcmp(field[7], "1") == 0;
     return valid_name(field[0]) && valid_host(field[1]) && valid_encoded(field[2]) && valid_encoded(field[3]) &&
            valid_codec(field[4]) && cam->fps >= 0 && copy(cam->name, sizeof(cam->name), field[0]) == 0 &&
            copy(cam->host, sizeof(cam->host), field[1]) == 0 && copy(cam->user, sizeof(cam->user), field[2]) == 0 &&
@@ -151,32 +152,96 @@ int cameras_load(const char* path, camera_t* cams, int max) {
     return failed ? -1 : count;
 }
 
-int cameras_save(const char* path, const camera_t* cams, int count) {
-    char tmp[512];
-    if (snprintf(tmp, sizeof(tmp), "%s.tmp", path) >= (int)sizeof(tmp))
-        return -1;
+/* A new file next to path, readable by its owner only; replace_file() puts it in place. */
+static FILE* open_new(const char* path, char* tmp, size_t tmpsz) {
+    if (snprintf(tmp, tmpsz, "%s.tmp", path) >= (int)tmpsz)
+        return NULL;
     unlink(tmp); /* so the mode below is the one it gets */
     int fd = open(tmp, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
     if (fd < 0)
-        return -1;
+        return NULL;
     FILE* f = fdopen(fd, "w");
     if (!f) {
         close(fd);
         unlink(tmp);
-        return -1;
     }
-    fputs("# Cameras from the Cameras page: name, address, user, password, codec, fps, audio\n", f);
-    for (int i = 0; i < count; i++) {
-        const camera_t* c = &cams[i];
-        fprintf(f, "%s\t%s\t%s\t%s\t%s\t%d\t%d\n", c->name, c->host, c->user, c->pass, c->codec, c->fps, c->audio);
-    }
-    int ok = fflush(f) == 0 && fsync(fd) == 0;
+    return f;
+}
+
+static int replace_file(FILE* f, const char* tmp, const char* path) {
+    int ok = fflush(f) == 0 && fsync(fileno(f)) == 0;
     ok     = fclose(f) == 0 && ok;
     if (!ok || rename(tmp, path) != 0) {
         unlink(tmp);
         return -1;
     }
     return 0;
+}
+
+int cameras_save(const char* path, const camera_t* cams, int count) {
+    char  tmp[512];
+    FILE* f = open_new(path, tmp, sizeof(tmp));
+    if (!f)
+        return -1;
+    fputs("# Cameras from the Cameras page: name, address, user, password, codec, fps, audio, record\n", f);
+    for (int i = 0; i < count; i++) {
+        const camera_t* c = &cams[i];
+        fprintf(f, "%s\t%s\t%s\t%s\t%s\t%d\t%d\t%d\n", c->name, c->host, c->user, c->pass, c->codec, c->fps, c->audio, c->record);
+    }
+    return replace_file(f, tmp, path);
+}
+
+/* The name of a folder, never a way out of STORAGE_AREAS_DIR. */
+static int valid_area(const char* s) {
+    size_t n = strlen(s);
+    return n > 0 && n <= STORAGE_AREA_MAX &&
+           strspn(s, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") == n;
+}
+
+const char* storage_from_form(const char* area, const char* days, storage_t* storage) {
+    size_t n = strlen(days);
+    memset(storage, 0, sizeof(*storage));
+    if (*area && (!valid_area(area) || copy(storage->area, sizeof(storage->area), area) != 0))
+        return "Choose a disk from the list.";
+    if (n == 0 || n > 4 || strspn(days, "0123456789") != n || atoi(days) > STORAGE_DAYS_MAX)
+        return "The number of days must be 0 to 3650.";
+    storage->days = atoi(days);
+    return NULL;
+}
+
+int storage_load(const char* path, storage_t* storage) {
+    char  line[128] = "";
+    FILE* f         = fopen(path, "r");
+    memset(storage, 0, sizeof(*storage));
+    if (!f)
+        return 0;
+    char* got = fgets(line, sizeof(line), f);
+    fclose(f);
+    char* tab = got ? strchr(line, '\t') : NULL;
+    if (!tab)
+        return 0;
+    *tab++                    = '\0';
+    tab[strcspn(tab, "\r\n")] = '\0';
+    if (storage_from_form(line, tab, storage) == NULL)
+        return 1;
+    memset(storage, 0, sizeof(*storage));
+    return 0;
+}
+
+int storage_save(const char* path, const storage_t* storage) {
+    char  tmp[512];
+    FILE* f = open_new(path, tmp, sizeof(tmp));
+    if (!f)
+        return -1;
+    fprintf(f, "%s\t%d\n", storage->area, storage->days);
+    return replace_file(f, tmp, path);
+}
+
+void storage_base(const storage_t* storage, char* out, size_t outsz) {
+    /* Only root is the disk; what is above it is memory. */
+    int n = *storage->area ? snprintf(out, outsz, STORAGE_AREAS_DIR "/%s/root/MediaMTX/recordings", storage->area) : 0;
+    if (n <= 0 || (size_t)n >= outsz)
+        out[0] = '\0';
 }
 
 int cameras_find(const camera_t* cams, int count, const char* name) {
@@ -212,7 +277,8 @@ const char* camera_from_form(const camera_form_t* form, const camera_t* saved, c
     cam->fps = parse_fps(form->fps);
     if (cam->fps < 0)
         return "The frame rate must be a number up to 240, or empty.";
-    cam->audio = strcmp(form->audio, "1") == 0;
+    cam->audio  = strcmp(form->audio, "1") == 0;
+    cam->record = strcmp(form->record, "1") == 0;
     return NULL;
 }
 
@@ -235,7 +301,10 @@ int camera_url(const camera_t* cam, char* out, size_t outsz) {
     return n > 0 && (size_t)n < outsz ? 0 : -1;
 }
 
-void cameras_print_env(FILE* out, const camera_t* cams, int count) {
+void cameras_print_env(FILE* out, const camera_t* cams, int count, const storage_t* storage, int yaml_path) {
+    char base[256] = "";
+    if (storage)
+        storage_base(storage, base, sizeof(base));
     for (int i = 0; i < count; i++) {
         char url[2048], upper[CAMERA_NAME_MAX + 1];
         if (camera_url(&cams[i], url, sizeof(url)) != 0)
@@ -246,6 +315,13 @@ void cameras_print_env(FILE* out, const camera_t* cams, int count) {
         upper[n] = '\0';
         /* UDP loses packets from the device's own sensor (see README). */
         fprintf(out, "MTX_PATHS_%s_SOURCE=%s\nMTX_PATHS_%s_RTSPTRANSPORT=tcp\n", upper, url, upper);
+        if (!cams[i].record || (!yaml_path && !*base))
+            continue;
+        fprintf(out, "MTX_PATHS_%s_RECORD=yes\n", upper);
+        if (!yaml_path)
+            fprintf(out, "MTX_PATHS_%s_RECORDPATH=%s/%%path/%%Y-%%m-%%d_%%H-%%M-%%S-%%f_%%z\n", upper, base);
+        if (storage)
+            fprintf(out, "MTX_PATHS_%s_RECORDDELETEAFTER=%dh\n", upper, storage->days * 24);
     }
 }
 

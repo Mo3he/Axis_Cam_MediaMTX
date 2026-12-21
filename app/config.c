@@ -15,6 +15,8 @@
  *        [&format=fmp4|mp4][&download=1] -> proxies playback /get
  *   POST config.cgi                   -> overwrite mediamtx.yml with request body
  *   POST config.cgi?action=restart    -> restart the MediaMTX process
+ *   GET  config.cgi?action=cameras    -> JSON: cameras of the Cameras page, disks, storage choice
+ *   POST config.cgi?action=camera-save, camera-delete, storage-save -> change them (form fields)
  *   POST config.cgi?action=delete&file=<rel>    -> delete a recording
  *
  * Served by a thread pool so a long-running clip stream cannot block status/timeline polls.
@@ -67,6 +69,7 @@ extern char** environ;
 #define VIEW_CGI  "/local/MediaMTX/view.cgi"
 
 #define CAMERAS_FILE LOCALDATA "/cameras.tsv"
+#define STORAGE_FILE LOCALDATA "/storage.tsv"
 #define MTX_BIN      APPDIR "/lib/mediamtx"
 
 /* A check that takes longer than this is given up, and the save goes through. */
@@ -355,9 +358,8 @@ static int save_config(FCGX_Request* r, int tid, char* msg, size_t msgsz) {
     return 0;
 }
 
-/* recordPath up to its first '%' placeholder. Empty when unset: there is no safe
- * default, since the storage area is named after the disk and varies by device. */
-static void get_record_base(char* out, size_t outsz) {
+/* recordPath of mediamtx.yml up to its first '%' placeholder. Empty when unset. */
+static void get_yaml_record_base(char* out, size_t outsz) {
     out[0] = '\0';
     FILE* f = fopen(CONF_FILE, "r");
     if (f) {
@@ -383,6 +385,16 @@ static void get_record_base(char* out, size_t outsz) {
         }
         fclose(f);
     }
+}
+
+/* Where recordings are: recordPath of mediamtx.yml, else the disk chosen on the
+ * Cameras page. Empty without either: there is no safe default, since the storage
+ * area is named after the disk and varies by device. */
+static void get_record_base(char* out, size_t outsz) {
+    storage_t storage;
+    get_yaml_record_base(out, outsz);
+    if (!out[0] && storage_load(STORAGE_FILE, &storage))
+        storage_base(&storage, out, outsz);
 }
 
 /* Parse a top-level "key: value" line from mediamtx.yml. Returns 1 and fills
@@ -523,8 +535,8 @@ static void find_unwritable(const char* base, char* out, size_t outsz) {
 static void send_storage(FCGX_Request* r, const char* base) {
     if (!base[0]) {
         send_json(r, "200 OK",
-                  "{\"ok\":false,\"error\":\"recordPath is not set in "
-                  "mediamtx.yml\"}");
+                  "{\"ok\":false,\"error\":\"no storage chosen: set recordPath in "
+                  "mediamtx.yml, or choose a disk on the Cameras page\"}");
         return;
     }
     struct statvfs vfs;
@@ -1616,15 +1628,61 @@ static int api_port(void) {
     return port > 0 && port <= 65535 ? (int)port : -1;
 }
 
-/* 1 when the list was changed after MediaMTX last started. */
-static int cameras_pending(void) {
-    struct stat cams, pid;
-    if (stat(CAMERAS_FILE, &cams) != 0)
+/* 1 when the file was changed after MediaMTX last started. */
+static int newer_than_start(const char* path) {
+    struct stat file, pid;
+    if (stat(path, &file) != 0)
         return 0;
     if (stat(PID_FILE, &pid) != 0)
         return 1;
-    return cams.st_mtim.tv_sec != pid.st_mtim.tv_sec ? cams.st_mtim.tv_sec > pid.st_mtim.tv_sec
-                                                     : cams.st_mtim.tv_nsec > pid.st_mtim.tv_nsec;
+    return file.st_mtim.tv_sec != pid.st_mtim.tv_sec ? file.st_mtim.tv_sec > pid.st_mtim.tv_sec
+                                                     : file.st_mtim.tv_nsec > pid.st_mtim.tv_nsec;
+}
+
+static int cameras_pending(void) {
+    return newer_than_start(CAMERAS_FILE) || newer_than_start(STORAGE_FILE);
+}
+
+/* 1 when this disk is mounted: without one, its folder is in memory. */
+static int area_mounted(const char* area, struct statvfs* vfs) {
+    char        root[PATH_MAX];
+    struct stat disk, above;
+    snprintf(root, sizeof(root), STORAGE_AREAS_DIR "/%s/root", area);
+    return stat(root, &disk) == 0 && S_ISDIR(disk.st_mode) && stat(STORAGE_AREAS_DIR, &above) == 0 &&
+           disk.st_dev != above.st_dev && statvfs(root, vfs) == 0;
+}
+
+/* The mounted disks, and what was chosen. */
+static void put_storage(FCGX_Request* r) {
+    char      yaml[PATH_MAX];
+    storage_t storage;
+    int       saved = storage_load(STORAGE_FILE, &storage);
+    get_yaml_record_base(yaml, sizeof(yaml));
+    FCGX_FPrintF(r->out,
+                 "\"storage\":{\"saved\":%s,\"area\":\"%s\",\"days\":%d,\"yamlPath\":\"",
+                 saved ? "true" : "false",
+                 storage.area,
+                 storage.days);
+    json_puts_escaped(r->out, yaml);
+    FCGX_FPrintF(r->out, "\",\"areas\":[");
+    DIR* d     = opendir(STORAGE_AREAS_DIR);
+    int  first = 1;
+    for (struct dirent* e; d && (e = readdir(d));) {
+        struct statvfs vfs;
+        storage_t      valid;
+        if (e->d_name[0] == '.' || storage_from_form(e->d_name, "0", &valid) || !area_mounted(e->d_name, &vfs))
+            continue;
+        FCGX_FPrintF(r->out,
+                     "%s{\"name\":\"%s\",\"total\":%llu,\"free\":%llu}",
+                     first ? "" : ",",
+                     e->d_name,
+                     (unsigned long long)vfs.f_blocks * vfs.f_frsize,
+                     (unsigned long long)vfs.f_bavail * vfs.f_frsize);
+        first = 0;
+    }
+    if (d)
+        closedir(d);
+    FCGX_FPrintF(r->out, "]}");
 }
 
 /* The list without passwords: only whether one is set. */
@@ -1645,9 +1703,11 @@ static void send_cameras(FCGX_Request* r) {
     FCGX_FPrintF(r->out,
                  "Content-Type: application/json\r\n"
                  "Cache-Control: no-store\r\n\r\n"
-                 "{\"ok\":true,\"max\":%d,\"pending\":%s,\"cameras\":[",
+                 "{\"ok\":true,\"max\":%d,\"pending\":%s,",
                  CAMERAS_MAX,
                  cameras_pending() ? "true" : "false");
+    put_storage(r);
+    FCGX_FPrintF(r->out, ",\"cameras\":[");
     for (int i = 0; i < n; i++) {
         const camera_t* c = &cams[i];
         char            user[sizeof(c->user)];
@@ -1655,11 +1715,12 @@ static void send_cameras(FCGX_Request* r) {
         FCGX_FPrintF(r->out, "%s{\"name\":\"%s\",\"host\":\"%s\",\"user\":\"", i ? "," : "", c->name, c->host);
         json_puts_escaped(r->out, user);
         FCGX_FPrintF(r->out,
-                     "\",\"hasPassword\":%s,\"codec\":\"%s\",\"fps\":%d,\"audio\":%s,\"inYaml\":%s,\"ready\":%s}",
+                     "\",\"hasPassword\":%s,\"codec\":\"%s\",\"fps\":%d,\"audio\":%s,\"record\":%s,\"inYaml\":%s,\"ready\":%s}",
                      *c->pass ? "true" : "false",
                      c->codec,
                      c->fps,
                      c->audio ? "true" : "false",
+                     c->record ? "true" : "false",
                      yaml_has_path(CONF_FILE, c->name) ? "true" : "false",
                      !paths ? "null" : path_ready(paths, c->name) ? "true" : "false");
     }
@@ -1689,15 +1750,16 @@ static const char* form_field(const char* body, const char* key, char* out, size
 
 /* Changes the list under the lock. Returns NULL, or what is wrong. */
 static const char* change_camera(const char* body, int del) {
-    char name[64], host[512], user[1024], pass[1024], codec[16], fps[16], audio[8];
+    char name[64], host[512], user[1024], pass[1024], codec[16], fps[16], audio[8], record[8];
     const camera_form_t form = {
-        .name  = form_field(body, "name", name, sizeof(name)),
-        .host  = form_field(body, "host", host, sizeof(host)),
-        .user  = form_field(body, "user", user, sizeof(user)),
-        .pass  = form_field(body, "password", pass, sizeof(pass)),
-        .codec = form_field(body, "codec", codec, sizeof(codec)),
-        .fps   = form_field(body, "fps", fps, sizeof(fps)),
-        .audio = form_field(body, "audio", audio, sizeof(audio)),
+        .name   = form_field(body, "name", name, sizeof(name)),
+        .host   = form_field(body, "host", host, sizeof(host)),
+        .user   = form_field(body, "user", user, sizeof(user)),
+        .pass   = form_field(body, "password", pass, sizeof(pass)),
+        .codec  = form_field(body, "codec", codec, sizeof(codec)),
+        .fps    = form_field(body, "fps", fps, sizeof(fps)),
+        .audio  = form_field(body, "audio", audio, sizeof(audio)),
+        .record = form_field(body, "record", record, sizeof(record)),
     };
     char mode[8];
     int  adding = strcmp(form_field(body, "mode", mode, sizeof(mode)), "add") == 0;
@@ -1705,6 +1767,7 @@ static const char* change_camera(const char* body, int del) {
     camera_t* cams = calloc(CAMERAS_MAX + 1, sizeof(*cams));
     if (!cams)
         return "Out of memory.";
+    char        base[PATH_MAX];
     const char* err = NULL;
     int         n   = cameras_load(CAMERAS_FILE, cams, CAMERAS_MAX);
     int         at  = n > 0 ? cameras_find(cams, n, name) : -1;
@@ -1723,6 +1786,8 @@ static const char* change_camera(const char* body, int del) {
             err = "The configuration already has a path with this name.";
         else if (adding && n == CAMERAS_MAX)
             err = "The list is full.";
+        else if (cam.record && (get_record_base(base, sizeof(base)), !base[0]))
+            err = "Choose where to record first, under Recording storage.";
         else
             cams[adding ? n++ : at] = cam;
     }
@@ -1734,7 +1799,30 @@ static const char* change_camera(const char* body, int del) {
     return err;
 }
 
-static void handle_camera_change(FCGX_Request* r, int del) {
+static const char* change_storage(const char* body) {
+    char           area[128], days[16], base[PATH_MAX];
+    storage_t      storage;
+    struct statvfs vfs;
+    const char*    err = storage_from_form(form_field(body, "area", area, sizeof(area)),
+                                        form_field(body, "days", days, sizeof(days)),
+                                        &storage);
+    if (err)
+        return err;
+    get_yaml_record_base(base, sizeof(base));
+    if (!*storage.area && !base[0])
+        return "Choose a disk from the list.";
+    if (*storage.area && !area_mounted(storage.area, &vfs))
+        return "This disk is not mounted.";
+    if (storage_save(STORAGE_FILE, &storage) != 0) {
+        syslog(LOG_ERR, "cannot save %s: %s", STORAGE_FILE, strerror(errno));
+        return "Cannot save the storage settings.";
+    }
+    return NULL;
+}
+
+enum change { CAMERA_SAVE, CAMERA_DELETE, STORAGE_SAVE };
+
+static void handle_camera_change(FCGX_Request* r, enum change change) {
     char   body[8192];
     size_t len = 0;
     int    n;
@@ -1746,7 +1834,7 @@ static void handle_camera_change(FCGX_Request* r, int del) {
     }
     body[len] = '\0';
     pthread_mutex_lock(&cameras_lock);
-    const char* err = change_camera(body, del);
+    const char* err = change == STORAGE_SAVE ? change_storage(body) : change_camera(body, change == CAMERA_DELETE);
     pthread_mutex_unlock(&cameras_lock);
     if (err)
         send_error(r, "400 Bad Request", err);
@@ -1758,8 +1846,12 @@ static void handle_camera_change(FCGX_Request* r, int del) {
 static int print_camera_env(void) {
     camera_t* cams = calloc(CAMERAS_MAX, sizeof(*cams));
     int       n    = cams ? cameras_load(CAMERAS_FILE, cams, CAMERAS_MAX) : -1;
+    char      base[PATH_MAX];
+    storage_t storage;
+    int       saved = storage_load(STORAGE_FILE, &storage);
+    get_yaml_record_base(base, sizeof(base));
     if (n > 0)
-        cameras_print_env(stdout, cams, n);
+        cameras_print_env(stdout, cams, n, saved ? &storage : NULL, base[0] != '\0');
     free(cams);
     return n < 0 ? EXIT_FAILURE : EXIT_SUCCESS;
 }
@@ -1938,9 +2030,11 @@ static void handle_request(FCGX_Request* r, int tid) {
                           "500 Internal Server Error",
                           "{\"ok\":false,\"error\":\"restart failed\"}");
         } else if (strstr(query, "action=camera-save")) {
-            handle_camera_change(r, 0);
+            handle_camera_change(r, CAMERA_SAVE);
         } else if (strstr(query, "action=camera-delete")) {
-            handle_camera_change(r, 1);
+            handle_camera_change(r, CAMERA_DELETE);
+        } else if (strstr(query, "action=storage-save")) {
+            handle_camera_change(r, STORAGE_SAVE);
         } else if (strstr(query, "action=delete")) {
             char base[PATH_MAX], file[PATH_MAX];
             get_record_base(base, sizeof(base));
@@ -2003,6 +2097,11 @@ static void* request_loop(void* arg) {
 int main(int argc, char** argv) {
     if (argc > 1 && strcmp(argv[1], "camera-env") == 0)
         return print_camera_env();
+    if (argc > 1 && strcmp(argv[1], "record-base") == 0) { /* for the start script too */
+        char base[PATH_MAX];
+        get_record_base(base, sizeof(base));
+        return puts(base) == EOF ? EXIT_FAILURE : EXIT_SUCCESS;
+    }
 
     openlog("mediamtx_config", LOG_PID, LOG_USER);
 

@@ -14,6 +14,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - New Cameras page: add, change and remove Axis cameras (address, login, codec,
   frame rate, audio) without writing YAML. Passwords are kept in a file only the
   app can read and are not shown again. `mediamtx.yml` is not changed.
+- The Cameras page can record a camera: choose a disk and how many days to keep,
+  without setting `recordPath` in the configuration.
 - Saving checks the configuration with MediaMTX first. One it refuses is not
   saved, and the page shows the reason, instead of MediaMTX failing to start.
 - The editor points out user names and passwords in source URLs with characters

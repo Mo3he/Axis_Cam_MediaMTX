@@ -35,13 +35,8 @@ echo 'Service Started'
 # group-writable through the umask. Folders made by versions without this
 # belong to a user that no longer exists and cannot be changed.
 umask 002
-record_base() {
-	base=$(sed -n 's/^[[:space:]]*recordPath:[[:space:]]*//p' "$CONF" | head -1)
-	base=${base%%%*}
-	printf '%s\n' "${base%/}"
-}
 share_recordings() {
-	base=$(record_base)
+	base=$("$APPDIR/config.cgi" record-base)
 	[ -n "$base" ] && [ -d "$base" ] || return 0
 	uid=$(id -u)
 	# The base and the folders above it that this install made.

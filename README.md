@@ -134,7 +134,11 @@ It then shows which of them deliver video.
   in `mediamtx.yml`, and are handed to MediaMTX when it starts. The page never
   shows a saved password. To change a camera's address or user name, type its
   password again.
-- Settings under `pathDefaults`, such as `record`, apply to these cameras too.
+- **Record** saves a camera's video to the disk chosen under **Recording
+  storage** on the same page, for the number of days set there. The choice
+  applies to every camera with Record on. Without Record, a camera follows
+  `record` under `pathDefaults`, which is off unless you change it.
+- Other settings under `pathDefaults` apply to these cameras too.
 - Cameras already written in `mediamtx.yml` go on working and are changed there.
   If both have a path of the same name, the address from the Cameras page is
   used.
@@ -203,8 +207,12 @@ with the commented block that follows it, uncommented.
 
 Recording is disabled by default, and **`recordPath` is deliberately left unset**
 in the bundled configuration. There is no value that is correct on every device,
-because the storage area is named after the disk that is fitted. Choose one
-before you enable recording.
+because the storage area is named after the disk that is fitted.
+
+For cameras added on the [Cameras page](#adding-cameras-without-yaml), choose the
+disk there: the page lists the ones that are mounted, and no YAML is needed. A
+`recordPath` in the configuration goes before that choice. For paths written in
+`mediamtx.yml`, set `recordPath` before you enable recording:
 
 | Device | Storage area | `recordPath` |
 | --- | --- | --- |

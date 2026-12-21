@@ -13,6 +13,9 @@
 #define CAMERAS_MAX     32
 #define CAMERA_NAME_MAX 32
 #define CAMERA_FPS_MAX  240
+#define STORAGE_AREA_MAX 63
+#define STORAGE_DAYS_MAX 3650
+#define STORAGE_AREAS_DIR "/var/spool/storage/areas"
 
 typedef struct {
     char name[CAMERA_NAME_MAX + 1]; /* a-z and 0-9: MediaMTX splits variable names at _ */
@@ -22,7 +25,14 @@ typedef struct {
     char codec[8];                  /* "", h264 or h265; "" is the camera's default */
     int  fps;                       /* 0: the camera's default */
     int  audio;
+    int  record;
 } camera_t;
+
+/* Where cameras with record set are kept, and for how long. */
+typedef struct {
+    char area[STORAGE_AREA_MAX + 1]; /* a disk under STORAGE_AREAS_DIR; empty: none chosen */
+    int  days;                       /* 0: never deleted */
+} storage_t;
 
 /* As the form sends it: user and password not yet encoded. */
 typedef struct {
@@ -33,6 +43,7 @@ typedef struct {
     const char* codec;
     const char* fps;
     const char* audio;
+    const char* record;
 } camera_form_t;
 
 /* Reads the file; a missing one is an empty list. Lines that are not a valid
@@ -55,8 +66,23 @@ int camera_url(const camera_t* cam, char* out, size_t outsz);
 /* Undoes the percent-encoding of a stored user name. */
 void camera_decode(const char* in, char* out, size_t outsz);
 
-/* One KEY=VALUE line per variable for the start script. */
-void cameras_print_env(FILE* out, const camera_t* cams, int count);
+/* Reads the file. 1, or 0 when nothing (valid) is saved: then storage is empty. */
+int storage_load(const char* path, storage_t* storage);
+
+/* Replaces the file atomically. 0 or -1. */
+int storage_save(const char* path, const storage_t* storage);
+
+/* Checks what the form sent. Whether the disk is there is for the caller.
+ * Returns NULL, or what is wrong, for the user. */
+const char* storage_from_form(const char* area, const char* days, storage_t* storage);
+
+/* The folder for recordings on the chosen disk; empty when none is chosen. */
+void storage_base(const storage_t* storage, char* out, size_t outsz);
+
+/* One KEY=VALUE line per variable for the start script. storage is NULL when none
+ * was saved. yaml_path: mediamtx.yml sets recordPath, which is then used. A
+ * camera without either is not recorded: MediaMTX's own default is no disk. */
+void cameras_print_env(FILE* out, const camera_t* cams, int count, const storage_t* storage, int yaml_path);
 
 /* Calls each() with the name of every path under "paths:", never with a setting
  * of one. Returns how many, or -1 when the file cannot be read. */
