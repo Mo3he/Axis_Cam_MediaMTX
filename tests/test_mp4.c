@@ -2,7 +2,7 @@
  * Host-side unit tests for the parsing helpers in app/config.c, which is
  * included directly (main() renamed) so its static functions are testable.
  *
- *   cc -Wall -Wextra -Werror -Itests/fcgi_stub tests/test_mp4.c -o tests/test_mp4
+ *   cc -Wall -Wextra -Werror -Itests/fcgi_stub tests/test_mp4.c app/cameras.c app/secrets.c -o tests/test_mp4
  *   ./tests/test_mp4
  */
 

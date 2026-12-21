@@ -7,6 +7,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ## Unreleased
 
+- New All settings page: every setting of the bundled MediaMTX version, global,
+  for all paths and per path, with search, MediaMTX's own help text and defaults,
+  a mark on what was changed and a way back. Comments in `mediamtx.yml` are kept,
+  and saved passwords are not sent to the page.
 - View-only access: accounts with viewer rights can open `view.html` for the
   live list, the recordings timeline, playback and MP4 export. The
   configuration, the cameras, the list of files and deleting stay with

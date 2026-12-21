@@ -15,6 +15,8 @@
  *        [&format=fmp4|mp4][&download=1] -> proxies playback /get
  *   POST config.cgi                   -> overwrite mediamtx.yml with request body
  *   POST config.cgi?action=restart    -> restart the MediaMTX process
+ *   GET  config.cgi?action=settings   -> JSON: mediamtx.yml without its secrets, and its version
+ *   POST config.cgi?action=settings-save&version=<v> -> the same text changed, saved with the secrets put back
  *   GET  config.cgi?action=cameras    -> JSON: cameras of the Cameras page, disks, storage choice
  *   POST config.cgi?action=camera-save, camera-delete, storage-save -> change them (form fields)
  *   POST config.cgi?action=delete&file=<rel>    -> delete a recording
@@ -52,6 +54,7 @@
 #include <unistd.h>
 
 #include "cameras.h"
+#include "secrets.h"
 
 extern char** environ;
 
@@ -75,6 +78,9 @@ extern char** environ;
 /* A check that takes longer than this is given up, and the save goes through. */
 #define CHECK_TIMEOUT_MS 20000
 #define CHECK_MSG_MAX    2048
+
+/* The page's copy of mediamtx.yml; the editor of the whole file has no limit. */
+#define SETTINGS_MAX (1024 * 1024)
 
 #define NUM_WORKERS 4
 #define PLAYBACK_PORT_DEFAULT 9996
@@ -224,6 +230,26 @@ static void check_message(char* out) {
         out[--n] = '\0';
 }
 
+static char* camera_env(void);
+
+/* The environment MediaMTX will start with: ours and the variables of the
+ * cameras (text, one per line). An array to free; its strings are not copies. */
+static char** environment_with(char* text) {
+    size_t n = 0, lines = 1;
+    while (environ[n])
+        n++;
+    for (const char* p = text; p && *p; p++)
+        lines += *p == '\n';
+    char** env = calloc(n + lines + 1, sizeof(*env));
+    if (!env)
+        return NULL;
+    memcpy(env, environ, n * sizeof(*env));
+    char* rest = NULL;
+    for (char* line = text ? strtok_r(text, "\n", &rest) : NULL; line; line = strtok_r(NULL, "\n", &rest))
+        env[n++] = line;
+    return env;
+}
+
 /* Runs "mediamtx --validate-conf=<path>". Returns 1 when MediaMTX accepts the
  * file, 0 when it refuses it (the reason in msg), -1 when the check itself could
  * not run or finish; that must never block a save. */
@@ -241,8 +267,14 @@ static int validate_config(const char* bin, const char* path, int timeout_ms, ch
     posix_spawn_file_actions_init(&fa);
     posix_spawn_file_actions_adddup2(&fa, fds[1], STDOUT_FILENO);
     posix_spawn_file_actions_adddup2(&fa, fds[1], STDERR_FILENO);
-    pid_t pid;
-    int   rc = posix_spawn(&pid, bin, &fa, NULL, argv, environ);
+    /* A path of the Cameras page has its source there, and settings for it in the
+     * file are only right together with that. */
+    char*  cameras = camera_env();
+    char** env     = environment_with(cameras);
+    pid_t  pid;
+    int    rc = posix_spawn(&pid, bin, &fa, NULL, argv, env ? env : environ);
+    free(env);
+    free(cameras);
     posix_spawn_file_actions_destroy(&fa);
     close(fds[1]);
     if (rc != 0) {
@@ -298,9 +330,31 @@ static int validate_config(const char* bin, const char* path, int timeout_ms, ch
     return 0;
 }
 
-/* Atomic replace via a per-thread temp file so concurrent saves cannot interleave.
- * Returns -2 when the body is not a MediaMTX config, -3 when MediaMTX refuses it
+/* Held while mediamtx.yml is replaced, so a save based on an older file is noticed. */
+static pthread_mutex_t config_lock = PTHREAD_MUTEX_INITIALIZER;
+
+/* Puts a checked file in place of mediamtx.yml, with a backup of the old one.
+ * Returns -2 when it is not a MediaMTX config, -3 when MediaMTX refuses it
  * (the reason in msg); the current one is kept. */
+static int install_config(const char* tmppath, char* msg, size_t msgsz) {
+    int rc = 0;
+    if (!looks_like_config(tmppath))
+        rc = -2;
+    else if (validate_config(MTX_BIN, tmppath, CHECK_TIMEOUT_MS, msg, msgsz) == 0)
+        rc = -3;
+    if (rc != 0) {
+        unlink(tmppath);
+        return rc;
+    }
+    backup_config(); /* only after the new config arrived intact */
+    if (rename(tmppath, CONF_FILE) != 0) {
+        syslog(LOG_ERR, "rename to %s failed: %s", CONF_FILE, strerror(errno));
+        return -1;
+    }
+    return 0;
+}
+
+/* Atomic replace via a per-thread temp file so concurrent saves cannot interleave. */
 static int save_config(FCGX_Request* r, int tid, char* msg, size_t msgsz) {
     const char* cl = FCGX_GetParam("CONTENT_LENGTH", r->envp);
     long remaining  = cl ? atol(cl) : -1;
@@ -342,20 +396,10 @@ static int save_config(FCGX_Request* r, int tid, char* msg, size_t msgsz) {
     }
     fclose(f);
 
-    if (!looks_like_config(tmppath)) {
-        unlink(tmppath);
-        return -2;
-    }
-    if (validate_config(MTX_BIN, tmppath, CHECK_TIMEOUT_MS, msg, msgsz) == 0) {
-        unlink(tmppath);
-        return -3;
-    }
-    backup_config(); /* only after the new config arrived intact */
-    if (rename(tmppath, CONF_FILE) != 0) {
-        syslog(LOG_ERR, "rename to %s failed: %s", CONF_FILE, strerror(errno));
-        return -1;
-    }
-    return 0;
+    pthread_mutex_lock(&config_lock);
+    int rc = install_config(tmppath, msg, msgsz);
+    pthread_mutex_unlock(&config_lock);
+    return rc;
 }
 
 /* recordPath of mediamtx.yml up to its first '%' placeholder. Empty when unset. */
@@ -374,6 +418,8 @@ static void get_yaml_record_base(char* out, size_t outsz) {
                 continue;
             p += 11;
             while (*p == ' ' || *p == '\t')
+                p++;
+            if (*p == '"' || *p == '\'')
                 p++;
             size_t i = 0;
             while (*p && *p != '%' && *p != '\r' && *p != '\n' && i + 1 < outsz)
@@ -1578,6 +1624,144 @@ static void delete_recording(FCGX_Request* r, const char* base, const char* file
 
 static pthread_mutex_t cameras_lock = PTHREAD_MUTEX_INITIALIZER;
 
+/* A file as text, to free. NULL when it cannot be read or is larger than max. */
+static char* read_file(const char* path, size_t max) {
+    FILE* f = fopen(path, "rb");
+    if (!f)
+        return NULL;
+    char*  text = malloc(max + 1);
+    size_t n    = text ? fread(text, 1, max + 1, f) : 0;
+    int    ok   = text && !ferror(f) && n <= max;
+    fclose(f);
+    if (!ok || memchr(text, '\0', n)) {
+        free(text);
+        return NULL;
+    }
+    text[n] = '\0';
+    return text;
+}
+
+/* Changes with every save, whoever makes it: each is a new file. */
+static void config_version(char* out, size_t outsz) {
+    struct stat st;
+    if (stat(CONF_FILE, &st) != 0)
+        memset(&st, 0, sizeof(st));
+    snprintf(out,
+             outsz,
+             "%lld-%ld-%llu-%lld",
+             (long long)st.st_mtim.tv_sec,
+             (long)st.st_mtim.tv_nsec,
+             (unsigned long long)st.st_ino,
+             (long long)st.st_size);
+}
+
+static void send_error(FCGX_Request* r, const char* status, const char* msg);
+
+/* mediamtx.yml for the All settings page, without its secrets. */
+static void send_settings(FCGX_Request* r) {
+    char version[128];
+    int  line = 0;
+    pthread_mutex_lock(&config_lock);
+    char* text = read_file(CONF_FILE, SETTINGS_MAX);
+    config_version(version, sizeof(version));
+    pthread_mutex_unlock(&config_lock);
+    if (!text) {
+        send_error(r, "500 Internal Server Error", "Cannot read mediamtx.yml, or it is too large for this page.");
+        return;
+    }
+    char* hidden = secrets_hide(text, &line);
+    free(text);
+    if (!hidden) {
+        char msg[160];
+        snprintf(msg,
+                 sizeof(msg),
+                 "Line %d of mediamtx.yml has a password or key written in a way this page cannot hide.",
+                 line);
+        send_error(r, "409 Conflict", line ? msg : "Out of memory.");
+        return;
+    }
+    FCGX_FPrintF(r->out,
+                 "Content-Type: application/json\r\n"
+                 "Cache-Control: no-store\r\n\r\n"
+                 "{\"ok\":true,\"version\":\"%s\",\"text\":\"",
+                 version);
+    json_puts_escaped(r->out, hidden);
+    FCGX_FPrintF(r->out, "\"}");
+    free(hidden);
+}
+
+/* The request body, to free. NULL when it is larger than max or memory is out. */
+static char* read_body(FCGX_Request* r, size_t max) {
+    char*  body = malloc(max + 1);
+    size_t len  = 0;
+    int    n;
+    while (body && len <= max && (n = FCGX_GetStr(body + len, (int)(max + 1 - len), r->in)) > 0)
+        len += (size_t)n;
+    if (body && (len > max || memchr(body, '\0', len))) {
+        free(body);
+        return NULL;
+    }
+    if (body)
+        body[len] = '\0';
+    return body;
+}
+
+/* Saves what the All settings page sends. NULL when it is saved, else what is
+ * wrong, in msg or a constant; *status is the HTTP status for it. */
+static const char* save_settings(const char* edited, const char* version, int tid, char* msg, size_t msgsz, const char** status) {
+    char now[128], tmppath[PATH_MAX];
+    *status = "409 Conflict";
+    config_version(now, sizeof(now));
+    if (strcmp(now, version) != 0)
+        return "The configuration was changed by someone else in the meantime. Reload the page and make the change again.";
+    char* current = read_file(CONF_FILE, SETTINGS_MAX);
+    char* text    = current ? secrets_restore(edited, current) : NULL;
+    if (!text) {
+        free(current);
+        return "A saved password or key could not be put back. Reload the page and make the change again.";
+    }
+    snprintf(tmppath, sizeof(tmppath), TMP_FILE ".%d", tid);
+    FILE* f  = fopen(tmppath, "wb");
+    int   ok = f && fputs(text, f) >= 0 && fflush(f) == 0 && fsync(fileno(f)) == 0;
+    if (f)
+        ok = fclose(f) == 0 && ok;
+    int rc = ok ? install_config(tmppath, msg, msgsz) : -1;
+    secrets_blank(msg, text);
+    free(text);
+    free(current);
+    if (rc == 0)
+        return NULL;
+    *status = rc == -1 ? "500 Internal Server Error" : "400 Bad Request";
+    if (rc == -3)
+        return msg;
+    return rc == -2 ? "This is not a MediaMTX configuration." : "Cannot save mediamtx.yml.";
+}
+
+static void handle_settings_save(FCGX_Request* r, const char* query, int tid) {
+    char  msg[CHECK_MSG_MAX] = "", version[128];
+    char* edited             = read_body(r, SETTINGS_MAX);
+    if (!edited || !query_param(query, "version", version, sizeof(version))) {
+        free(edited);
+        send_error(r, "400 Bad Request", "No version, or a configuration that is too large for this page.");
+        return;
+    }
+    const char* status;
+    pthread_mutex_lock(&config_lock);
+    const char* err = save_settings(edited, version, tid, msg, sizeof(msg), &status);
+    config_version(version, sizeof(version));
+    pthread_mutex_unlock(&config_lock);
+    free(edited);
+    if (err) {
+        send_error(r, status, err);
+        return;
+    }
+    FCGX_FPrintF(r->out,
+                 "Content-Type: application/json\r\n"
+                 "Cache-Control: no-store\r\n\r\n"
+                 "{\"ok\":true,\"version\":\"%s\"}",
+                 version);
+}
+
 /* What the Control API says about every path, as JSON to free, or NULL when it
  * does not answer (turned off, encrypted, or not started yet). One request for
  * all: MediaMTX logs an error for each path it is asked for and does not have. */
@@ -1842,8 +2026,8 @@ static void handle_camera_change(FCGX_Request* r, enum change change) {
         send_json(r, "200 OK", "{\"ok\":true}");
 }
 
-/* For the start script: "config.cgi camera-env". */
-static int print_camera_env(void) {
+/* The variables of the cameras, one per line. -1 when the list cannot be read. */
+static int put_camera_env(FILE* out) {
     camera_t* cams = calloc(CAMERAS_MAX, sizeof(*cams));
     int       n    = cams ? cameras_load(CAMERAS_FILE, cams, CAMERAS_MAX) : -1;
     char      base[PATH_MAX];
@@ -1851,9 +2035,22 @@ static int print_camera_env(void) {
     int       saved = storage_load(STORAGE_FILE, &storage);
     get_yaml_record_base(base, sizeof(base));
     if (n > 0)
-        cameras_print_env(stdout, cams, n, saved ? &storage : NULL, base[0] != '\0');
+        cameras_print_env(out, cams, n, saved ? &storage : NULL, base[0] != '\0');
     free(cams);
-    return n < 0 ? EXIT_FAILURE : EXIT_SUCCESS;
+    return n < 0 ? -1 : 0;
+}
+
+/* The same as text, to free. */
+static char* camera_env(void) {
+    char*  text = NULL;
+    size_t len  = 0;
+    FILE*  f    = open_memstream(&text, &len);
+    if (!f)
+        return NULL;
+    pthread_mutex_lock(&cameras_lock);
+    put_camera_env(f);
+    pthread_mutex_unlock(&cameras_lock);
+    return fclose(f) == 0 ? text : (free(text), NULL);
 }
 
 /* --- view.cgi: what a viewer account may see ----------------------------------- */
@@ -1973,6 +2170,8 @@ static void handle_request(FCGX_Request* r, int tid) {
             send_status(r);
         } else if (strstr(query, "action=cameras")) {
             send_cameras(r);
+        } else if (strstr(query, "action=settings")) {
+            send_settings(r);
         } else if (strstr(query, "action=storage")) {
             char base[PATH_MAX];
             get_record_base(base, sizeof(base));
@@ -2035,6 +2234,8 @@ static void handle_request(FCGX_Request* r, int tid) {
             handle_camera_change(r, CAMERA_DELETE);
         } else if (strstr(query, "action=storage-save")) {
             handle_camera_change(r, STORAGE_SAVE);
+        } else if (strstr(query, "action=settings-save")) {
+            handle_settings_save(r, query, tid);
         } else if (strstr(query, "action=delete")) {
             char base[PATH_MAX], file[PATH_MAX];
             get_record_base(base, sizeof(base));
@@ -2096,7 +2297,7 @@ static void* request_loop(void* arg) {
 
 int main(int argc, char** argv) {
     if (argc > 1 && strcmp(argv[1], "camera-env") == 0)
-        return print_camera_env();
+        return put_camera_env(stdout) == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
     if (argc > 1 && strcmp(argv[1], "record-base") == 0) { /* for the start script too */
         char base[PATH_MAX];
         get_record_base(base, sizeof(base));

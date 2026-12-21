@@ -45,6 +45,8 @@ router" that routes media streams from one end to the other.
   apply changes. No SSH or SFTP needed.
 - **Cameras page:** add, change and remove Axis cameras without writing YAML.
   Their passwords are kept apart from the configuration and never shown again.
+- **All settings page:** every MediaMTX setting with its help text, default and
+  a field of the right kind, so `mediamtx.yml` does not have to be edited by hand.
 - **View-only access:** viewer accounts get the live list, the recordings
   timeline and clip export, without the configuration.
 - **Live view page:** lists the stream paths in your configuration with
@@ -118,6 +120,36 @@ page provides a full editor for `mediamtx.yml`:
 The configuration and the cameras are admin-access only and authenticate against
 the device user pool, the same as VAPIX. Viewer accounts have pages of their own:
 see [View-only access](#view-only-access).
+
+### All settings
+
+The **All settings** page (`https://<device ip>/local/MediaMTX/settings.html`)
+has every setting of the bundled MediaMTX version: the global ones, the defaults
+for all paths, and those of each path. Choose at the top which of these to
+change, or type in the search box. Each setting has MediaMTX's own help text and
+default. Changed ones are marked, **Only changed** lists them, and **Back to
+default** undoes one.
+
+- **Save** checks the settings with MediaMTX first and saves nothing it refuses.
+  MediaMTX applies a saved change by itself, without a restart. The file as it was
+  before is kept as the backup (**Load backup** on the Configuration page).
+- The page writes to `mediamtx.yml`, and only to the lines of the settings you
+  change. Your comments and everything else stay as they are, with one exception:
+  comments inside an entry of a list (such as one user of `authInternalUsers`) are
+  lost when you change that entry.
+- Passwords, passphrases and tokens are never sent to the page: a saved one is
+  shown as dots and stays as it is until you type a new one. This goes for
+  passwords in addresses such as `rtsp://user:password@...` too. It cannot
+  recognize a password inside a command (`runOn...`), and the editor on the
+  Configuration page still shows the whole file.
+- Settings the app needs for its own pages are marked **Managed by the app** and
+  cannot be changed there: the addresses of the control API and the playback
+  server and, for a camera from the Cameras page, its address and recording. The
+  page links to where they are changed.
+- If the file was changed elsewhere since the page was loaded, Save says so
+  instead of overwriting it.
+- YAML the page cannot change safely (anchors, tags, text over several lines) is
+  refused with its line number. Use the editor on the Configuration page then.
 
 ### Adding cameras without YAML
 
@@ -457,14 +489,21 @@ The `.eap` package is created under `/opt/app` inside the image.
 
 ### Tests
 
-Host-side unit tests cover the MP4 box parsing used by the recordings player and
-the request helpers in `config.c`. They build against a stub FastCGI header, so
-no dependencies are needed:
+Host-side unit tests cover the C code and the logic of the pages. They need a C
+compiler, Ruby, Node.js and, for the list of settings, Python with PyYAML:
 
 ```sh
-cc -Wall -Wextra -Werror -fsanitize=address,undefined -Itests/fcgi_stub tests/test_mp4.c -o tests/test_mp4
-./tests/test_mp4
+sh tests/run.sh
 ```
+
+### The list of settings
+
+`ci/settings-schema.py` makes `html/settings.json`, the list behind the All
+settings page, during the Docker build. It reads the sources of the bundled
+MediaMTX version, so the settings of a new version show up by themselves. The
+build fails when a setting has a type the page has no field for, when MediaMTX's
+own sources disagree, or when MediaMTX treats a setting as secret and the app
+would show it.
 
 ## Links
 

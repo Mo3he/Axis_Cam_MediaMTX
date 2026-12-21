@@ -19,11 +19,12 @@
     border-bottom: 1px solid rgba(128,128,128,.35);
     display: flex;
     align-items: center;
-    gap: 12px;
+    flex-wrap: wrap;
+    gap: 6px 12px;
   }
   header h1 { font-size: 15px; margin: 0; font-weight: 600; }
   header .sub { font-size: 12px; opacity: .65; }
-  header nav { margin-left: auto; display: flex; gap: 4px; }
+  header nav { margin-left: auto; display: flex; flex-wrap: wrap; gap: 4px; }
   header nav a {
     font-size: 12.5px;
     text-decoration: none;
@@ -77,6 +78,7 @@
     <span class="sub">Configured stream paths</span>
     <nav>
       <a href="index.html" data-admin>Configuration</a>
+      <a href="settings.html" data-admin>All settings</a>
       <a href="cameras.html" data-admin>Cameras</a>
       <a href="live.html" class="active">Live</a>
       <a href="recordings.html">Recordings</a>
