@@ -79,6 +79,8 @@ extern char** environ;
 #define CHECK_TIMEOUT_MS 20000
 #define CHECK_MSG_MAX    2048
 
+#define RELOAD_GAP_MS 1300
+
 /* The page's copy of mediamtx.yml; the editor of the whole file has no limit. */
 #define SETTINGS_MAX (1024 * 1024)
 
@@ -334,6 +336,18 @@ static int validate_config(const char* bin, const char* path, int timeout_ms, ch
 /* Held while mediamtx.yml is replaced, so a save based on an older file is noticed. */
 static pthread_mutex_t config_lock = PTHREAD_MUTEX_INITIALIZER;
 
+/* MediaMTX reloads its file when it changes, but overlooks a change that comes
+ * less than a second after another. Call with config_lock held. */
+static void wait_for_reload(void) {
+    static struct timespec last;
+    struct timespec        now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    long long passed = (now.tv_sec - last.tv_sec) * 1000LL + (now.tv_nsec - last.tv_nsec) / 1000000;
+    if (last.tv_sec && passed < RELOAD_GAP_MS)
+        usleep((useconds_t)(RELOAD_GAP_MS - passed) * 1000);
+    clock_gettime(CLOCK_MONOTONIC, &last);
+}
+
 /* Puts a checked file in place of mediamtx.yml, with a backup of the old one.
  * Returns -2 when it is not a MediaMTX config, -3 when MediaMTX refuses it
  * (the reason in msg); the current one is kept. */
@@ -348,6 +362,7 @@ static int install_config(const char* tmppath, char* msg, size_t msgsz) {
         return rc;
     }
     backup_config(); /* only after the new config arrived intact */
+    wait_for_reload();
     if (rename(tmppath, CONF_FILE) != 0) {
         syslog(LOG_ERR, "rename to %s failed: %s", CONF_FILE, strerror(errno));
         return -1;
