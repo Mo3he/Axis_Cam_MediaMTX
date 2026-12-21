@@ -5,6 +5,13 @@ links to its full release notes on GitHub.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
+## Unreleased
+
+- Saving checks the configuration with MediaMTX first. One it refuses is not
+  saved, and the page shows the reason, instead of MediaMTX failing to start.
+- The editor points out user names and passwords in source URLs with characters
+  that must be percent-encoded (such as `?`, `#` and `/`), and can encode them.
+
 ## 1.23.0 - 2026-12-21
 
 - Update to upstream 1.23.0.

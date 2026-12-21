@@ -496,6 +496,40 @@ static int test_looks_like_config(void) {
     return 0;
 }
 
+/* Runs validate_config against a shell script standing in for mediamtx. */
+static int check_with(const char* script, int timeout_ms, char* msg, size_t msgsz) {
+    char path[] = "/tmp/test_mtx_XXXXXX";
+    int  fd     = mkstemp(path);
+    if (fd < 0)
+        return -9;
+    ssize_t n = write(fd, script, strlen(script));
+    fchmod(fd, 0700);
+    close(fd);
+    int ok = n == (ssize_t)strlen(script) ? validate_config(path, "/tmp/x.yml", timeout_ms, msg, msgsz) : -9;
+    unlink(path);
+    return ok;
+}
+
+static int test_validate_config(void) {
+    char msg[256];
+    CHECK(check_with("#!/bin/sh\n[ \"$1\" = --validate-conf=/tmp/x.yml ]\n", 5000, msg, sizeof(msg)) == 1);
+    CHECK(check_with("#!/bin/sh\necho configuration file: /tmp/x.yml\n"
+                     "echo 'ERR: unknown field \"a\"' >&2\nexit 1\n", 5000, msg, sizeof(msg)) == 0);
+    CHECK(strcmp(msg, "unknown field \"a\"") == 0);
+    /* Output longer than the buffer is cut, not waited on. */
+    CHECK(check_with("#!/bin/sh\necho 'ERR: long'\nhead -c 200000 /dev/zero | tr '\\0' x\nexit 1\n",
+                     5000, msg, sizeof(msg)) == 0);
+    CHECK(strncmp(msg, "long\nxxx", 8) == 0 && strlen(msg) < sizeof(msg));
+    /* The check failing to run must not refuse the save. */
+    CHECK(validate_config("/nonexistent/mediamtx", "/tmp/x.yml", 5000, msg, sizeof(msg)) == -1);
+    CHECK(check_with("#!/bin/sh\nexit 127\n", 5000, msg, sizeof(msg)) == -1);
+    CHECK(check_with("#!/bin/sh\nkill -9 $$\n", 5000, msg, sizeof(msg)) == -1);
+    long long t0 = now_ms();
+    CHECK(check_with("#!/bin/sh\nexec sleep 10\n", 300, msg, sizeof(msg)) == -1);
+    CHECK(now_ms() - t0 < 5000);
+    return 0;
+}
+
 int main(void) {
     if (test_url_helpers())      return 1;
     if (test_same_origin())      return 1;
@@ -510,6 +544,7 @@ int main(void) {
     if (test_is_recording_name()) return 1;
     if (test_get_record_base_unset()) return 1;
     if (test_looks_like_config()) return 1;
+    if (test_validate_config())  return 1;
     printf("all %d checks passed\n", tests_run);
     return 0;
 }

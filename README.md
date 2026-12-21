@@ -99,8 +99,9 @@ Apps page, or browse to `https://<device ip>/local/MediaMTX/index.html`). The
 page provides a full editor for `mediamtx.yml`:
 
 - **Reload:** reload the current configuration from the device.
-- **Save:** write your changes to `mediamtx.yml` (the previous version is kept
-  as a backup).
+- **Save:** check your changes with MediaMTX itself and write them to
+  `mediamtx.yml` (the previous version is kept as a backup). If MediaMTX refuses
+  the configuration, the page shows its message and nothing is saved.
 - **Save & Restart:** save and restart MediaMTX to apply the changes. The page
   then watches the server for a few seconds and warns if the new configuration
   makes it crash-loop.
@@ -112,6 +113,25 @@ page provides a full editor for `mediamtx.yml`:
 
 The editor is admin-access only and authenticates against the device user pool,
 the same as VAPIX.
+
+### Special characters in camera passwords
+
+In a `source` URL such as `rtsp://user:password@192.168.1.50/...`, some
+characters in the user name or password must be percent-encoded, or MediaMTX
+refuses the URL (`'source': not a valid URL`). These work as they are:
+letters, digits and `- . _ ~ ! $ & ' ( ) * + , ; = : @`. Everything else must be
+encoded, for example:
+
+| Character | Write | Character | Write |
+|---|---|---|---|
+| `?` | `%3F` | `%` | `%25` |
+| `#` | `%23` | `^` | `%5E` |
+| `/` | `%2F` | space | `%20` |
+
+The editor points out the lines that need it, and **Encode them** fixes them.
+It cannot see one case: a password that really contains a `%` followed by two
+hexadecimal digits, such as `50%25off`, looks already encoded. Write its `%` as
+`%25` yourself.
 
 ### Changes made through the MediaMTX Control API are not saved
 
@@ -129,7 +149,7 @@ survive a restart:
 curl -k --anyauth -u USER:PASS \
   'https://<device ip>/local/MediaMTX/config.cgi' > mediamtx.yml
 
-# edit mediamtx.yml, then write it back
+# edit mediamtx.yml, then write it back (400 and the reason if MediaMTX refuses it)
 curl -k --anyauth -u USER:PASS -X POST --data-binary @mediamtx.yml \
   'https://<device ip>/local/MediaMTX/config.cgi'
 

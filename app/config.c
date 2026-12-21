@@ -20,6 +20,7 @@
  * Served by a thread pool so a long-running clip stream cannot block status/timeline polls.
  */
 
+#define _GNU_SOURCE /* pipe2 */
 #define _FILE_OFFSET_BITS 64
 
 #include <arpa/inet.h>
@@ -27,10 +28,13 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcgiapp.h>
+#include <fcntl.h>
 #include <limits.h>
 #include <netinet/in.h>
+#include <poll.h>
 #include <pthread.h>
 #include <signal.h>
+#include <spawn.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -40,8 +44,12 @@
 #include <sys/stat.h>
 #include <sys/statvfs.h>
 #include <sys/types.h>
+#include <sys/wait.h>
 #include <syslog.h>
+#include <time.h>
 #include <unistd.h>
+
+extern char** environ;
 
 #define APPDIR       "/usr/local/packages/MediaMTX"
 #define LOCALDATA    APPDIR "/localdata"
@@ -51,6 +59,12 @@
 #define FAILS_FILE   APPDIR "/mediamtx.fails"
 #define TMP_FILE     LOCALDATA "/mediamtx.yml.tmp" /* .<tid> appended per thread */
 #define BAK_FILE     LOCALDATA "/mediamtx.yml.bak"
+
+#define MTX_BIN      APPDIR "/lib/mediamtx"
+
+/* A check that takes longer than this is given up, and the save goes through. */
+#define CHECK_TIMEOUT_MS 20000
+#define CHECK_MSG_MAX    2048
 
 #define NUM_WORKERS 4
 #define PLAYBACK_PORT_DEFAULT 9996
@@ -183,9 +197,101 @@ static int looks_like_config(const char* path) {
     return ok;
 }
 
+static long long now_ms(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+/* What MediaMTX says is wrong: its output from "ERR: " on, without the
+ * "configuration file: <path>" line before it. */
+static void check_message(char* out) {
+    char* err = strstr(out, "ERR: ");
+    if (err)
+        memmove(out, err + 5, strlen(err + 5) + 1);
+    size_t n = strlen(out);
+    while (n > 0 && isspace((unsigned char)out[n - 1]))
+        out[--n] = '\0';
+}
+
+/* Runs "mediamtx --validate-conf=<path>". Returns 1 when MediaMTX accepts the
+ * file, 0 when it refuses it (the reason in msg), -1 when the check itself could
+ * not run or finish; that must never block a save. */
+static int validate_config(const char* bin, const char* path, int timeout_ms, char* msg, size_t msgsz) {
+    msg[0] = '\0';
+    int fds[2];
+    if (pipe2(fds, O_CLOEXEC) != 0)
+        return -1;
+
+    char arg[PATH_MAX + 32];
+    snprintf(arg, sizeof(arg), "--validate-conf=%s", path);
+    char* const argv[] = {(char*)bin, arg, NULL};
+
+    posix_spawn_file_actions_t fa;
+    posix_spawn_file_actions_init(&fa);
+    posix_spawn_file_actions_adddup2(&fa, fds[1], STDOUT_FILENO);
+    posix_spawn_file_actions_adddup2(&fa, fds[1], STDERR_FILENO);
+    pid_t pid;
+    int   rc = posix_spawn(&pid, bin, &fa, NULL, argv, environ);
+    posix_spawn_file_actions_destroy(&fa);
+    close(fds[1]);
+    if (rc != 0) {
+        syslog(LOG_WARNING, "cannot check the configuration: %s", strerror(rc));
+        close(fds[0]);
+        return -1;
+    }
+
+    /* Read to the end of the output; what does not fit in msg is dropped. */
+    long long deadline = now_ms() + timeout_ms;
+    size_t    len      = 0;
+    int       done     = 0;
+    while (!done) {
+        long long     left = deadline - now_ms();
+        struct pollfd pf   = {.fd = fds[0], .events = POLLIN};
+        if (left <= 0)
+            break;
+        rc = poll(&pf, 1, (int)left);
+        if (rc < 0 && errno == EINTR)
+            continue;
+        if (rc <= 0)
+            break;
+        char    buf[512];
+        ssize_t n = read(fds[0], buf, sizeof(buf));
+        if (n < 0 && errno == EINTR)
+            continue;
+        done = n <= 0;
+        if (n > 0 && len < msgsz - 1) {
+            size_t take = (size_t)n < msgsz - 1 - len ? (size_t)n : msgsz - 1 - len;
+            memcpy(msg + len, buf, take);
+            len += take;
+        }
+    }
+    close(fds[0]);
+    msg[len] = '\0';
+    if (!done)
+        kill(pid, SIGKILL);
+
+    int status = 0;
+    while (waitpid(pid, &status, 0) < 0)
+        if (errno != EINTR)
+            return -1;
+    if (!done || !WIFEXITED(status)) {
+        syslog(LOG_WARNING, "the configuration check did not finish; saving without it");
+        return -1;
+    }
+    if (WEXITSTATUS(status) == 0)
+        return 1;
+    /* Only a named error is a refusal: 127 is a program that could not start. */
+    if (!strstr(msg, "ERR: "))
+        return -1;
+    check_message(msg);
+    return 0;
+}
+
 /* Atomic replace via a per-thread temp file so concurrent saves cannot interleave.
- * Returns -2 when the body is not a MediaMTX config; the current one is kept. */
-static int save_config(FCGX_Request* r, int tid) {
+ * Returns -2 when the body is not a MediaMTX config, -3 when MediaMTX refuses it
+ * (the reason in msg); the current one is kept. */
+static int save_config(FCGX_Request* r, int tid, char* msg, size_t msgsz) {
     const char* cl = FCGX_GetParam("CONTENT_LENGTH", r->envp);
     long remaining  = cl ? atol(cl) : -1;
 
@@ -229,6 +335,10 @@ static int save_config(FCGX_Request* r, int tid) {
     if (!looks_like_config(tmppath)) {
         unlink(tmppath);
         return -2;
+    }
+    if (validate_config(MTX_BIN, tmppath, CHECK_TIMEOUT_MS, msg, msgsz) == 0) {
+        unlink(tmppath);
+        return -3;
     }
     backup_config(); /* only after the new config arrived intact */
     if (rename(tmppath, CONF_FILE) != 0) {
@@ -1525,13 +1635,22 @@ static void handle_request(FCGX_Request* r, int tid) {
                 send_json(r, "400 Bad Request",
                           "{\"ok\":false,\"error\":\"missing file\"}");
         } else {
-            int saved = save_config(r, tid);
+            char msg[CHECK_MSG_MAX];
+            int  saved = save_config(r, tid, msg, sizeof(msg));
             if (saved == 0)
                 send_json(r, "200 OK", "{\"ok\":true,\"action\":\"save\"}");
             else if (saved == -2)
                 send_json(r, "400 Bad Request",
                           "{\"ok\":false,\"error\":\"not a MediaMTX configuration (YAML with top-level settings)\"}");
-            else
+            else if (saved == -3) {
+                FCGX_FPrintF(r->out,
+                             "Status: 400 Bad Request\r\n"
+                             "Content-Type: application/json\r\n"
+                             "Cache-Control: no-store\r\n\r\n"
+                             "{\"ok\":false,\"invalid\":true,\"error\":\"");
+                json_puts_escaped(r->out, msg);
+                FCGX_FPrintF(r->out, "\"}");
+            } else
                 send_json(r,
                           "500 Internal Server Error",
                           "{\"ok\":false,\"error\":\"save failed\"}");
