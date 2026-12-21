@@ -73,6 +73,28 @@ static int next_indent(const char* p) {
     return -1;
 }
 
+/* 1 when the next line that holds something is "name:" or "name: value": then the
+ * line above it is the name of a group, such as a path called "topsecret". */
+static int next_is_setting(const char* p) {
+    int indent = next_indent(p);
+    if (indent < 0)
+        return 0;
+    for (; *p; p++) { /* to that line, over empty ones and comments */
+        size_t n = strspn(p, " ");
+        if (p[n] && !strchr("#\r\n", p[n])) {
+            p += n;
+            break;
+        }
+        p = strchr(p, '\n');
+        if (!p)
+            return 0;
+    }
+    size_t n = 0;
+    while (is_word((unsigned char)p[n]))
+        n++;
+    return n && p[n] == ':' && (!p[n + 1] || isspace((unsigned char)p[n + 1]));
+}
+
 /* A value that begins at p and ends before end. Returns where it ends, or NULL
  * when it is not written in one piece on this line. */
 static const char* secret_value(struct found* f, const char* text, const char* p, const char* end, int flow, int comment) {
@@ -191,9 +213,10 @@ static int line_secrets(struct found* f, const char* text, const char* line, con
                 const char* next = *end ? end + strspn(end, "\r") : end;
                 int         more = !comment && next_indent(*next ? next + 1 : next) > (int)(content - line);
                 if (v == end || *v == '#') {
-                    if (more)
+                    if (more && !next_is_setting(*next ? next + 1 : next))
                         return 0;
-                    return 1;
+                    p = v; /* a comment can hold a secret too */
+                    continue;
                 }
                 v = secret_value(f, text, v, end, flow || p > content + 1, comment);
                 if (!v || (more && !flow))

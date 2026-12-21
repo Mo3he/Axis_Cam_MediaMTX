@@ -65,6 +65,20 @@ static int test_refused(void) {
     int   line   = 0;
     char* hidden = secrets_hide("a: 1\nsrtReadPassphrase: |\n  SECblock\n", &line);
     CHECK(!hidden && line == 2);
+    CHECK(!secrets_hide("a: 1\npass:\n  SECnext\n", &line) && line == 2);
+    CHECK(!secrets_hide("a: 1\npass: # x\n\n  # y\n  'SECnext'\n", &line) && line == 2);
+    CHECK(!secrets_hide("a: 1\npass:\n  - SECnext\n", &line) && line == 2);
+    return 0;
+}
+
+static int test_path_names(void) {
+    /* A path can be called anything; the settings below it are looked at. */
+    int   line   = 0;
+    char* hidden = secrets_hide("paths:\n  topsecret: # rtsp://u:SECc@h/\n\n    # note\n    source: rtsp://u:SEC1@h/\n"
+                                "  token:\n    srtReadPassphrase: 'SEC2'\n  pass:\n  other:\n    record: yes\n",
+                                &line);
+    CHECK(hidden && !strstr(hidden, "SEC") && strstr(hidden, "topsecret: #"));
+    free(hidden);
     return 0;
 }
 
@@ -82,7 +96,7 @@ static int test_blank(void) {
 }
 
 int main(void) {
-    if (test_round_trip() || test_restore() || test_refused() || test_keys() || test_blank())
+    if (test_round_trip() || test_restore() || test_refused() || test_path_names() || test_keys() || test_blank())
         return 1;
     printf("secrets: %d checks passed\n", tests_run);
     return 0;
