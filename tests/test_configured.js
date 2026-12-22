@@ -47,8 +47,11 @@ const swap = (from, to) => { assert(text.includes(from)); return text.replace(fr
 const src = 'rtsp://Some%20one:__kept_1d__@127.0.0.1:8654/lounge';
 same(changeCamera(text, 'Lounge', lounge), text);
 same(changeCamera(text, 'Lounge', { ...lounge, record: false }), swap('lounge"\n    record: yes', 'lounge"\n    record: false'));
-same(changeCamera(text, 'Lounge', { ...lounge, url: ' rtsp://10.0.0.5/b?x=1 ' }), swap(src, 'rtsp://Some%20one:__kept_1d__@10.0.0.5/b?x=1'));
-same(changeCamera(text, 'Lounge', { ...lounge, user: 'b:c' }), swap(src, 'rtsp://b%3Ac:__kept_1d__@127.0.0.1:8654/lounge'));
+assert(changeCamera(text, 'Lounge', { ...lounge, url: ' rtsp://10.0.0.5/b?x=1 ', password: 'new' }).includes('source: rtsp://Some%20one:new@10.0.0.5/b?x=1\n'));
+same(changeCamera(text, 'Lounge', { ...lounge, url: 'rtsp://127.0.0.1:8654/other' }), swap(src, 'rtsp://Some%20one:__kept_1d__@127.0.0.1:8654/other'));
+for (const moved of [{ url: 'rtsp://10.0.0.5/lounge' }, { url: 'rtsp://127.0.0.1/lounge' }, { user: 'b:c' }])
+  assert.throws(() => changeCamera(text, 'Lounge', { ...lounge, ...moved }), /password again/);
+assert(changeCamera(text, 'Lounge', { ...lounge, user: 'b:c', password: 'n' }).includes('source: rtsp://b%3Ac:n@127.0.0.1:8654/lounge\n'));
 same(configured(changeCamera(text, 'Lounge', { ...lounge, password: 'p@s/s:"#' })).cameras[0], configured(text).cameras[0]);
 assert(changeCamera(text, 'Lounge', { ...lounge, password: 'p@s/s:"#' }).includes('Some%20one:p%40s%2Fs%3A%22%23@127.0.0.1:8654/lounge'));
 assert(changeCamera(text, 'Lounge', { ...lounge, user: '' }).includes('source: rtsp://127.0.0.1:8654/lounge\n'));

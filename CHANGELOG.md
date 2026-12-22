@@ -14,6 +14,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
   *Check for updates* button. The browser asks GitHub at most once a day. Not on the
   viewer pages.
 - The menu can be reduced to its icons, with the button at the left of the header.
+- Recordings: a file that plays from *Recorded files* is no longer covered after a minute.
+- Cameras from `mediamtx.yml`: a new host or user name needs the password again, so
+  that a saved password only goes where it went before.
+- Easier to read: colors of the editor, line numbers and the chosen day. Buttons that
+  show only an arrow have a name for screen readers.
 
 ## 1.23.0-1 - 2026-12-22
 

@@ -21,7 +21,7 @@
   #calendar td button { width: 100%; padding: 6px 0; font-weight: 400; border-color: transparent; background: none; color: var(--muted); }
   #calendar td button.has { color: var(--text); font-weight: 600; background: color-mix(in srgb, var(--signal) 16%, var(--surface)); }
   #calendar td button.today { text-decoration: underline; }
-  #calendar td button.chosen { background: var(--signal); color: #fff; }
+  #calendar td button.chosen { background: var(--btn); color: #fff; }
   #calendar .bar { justify-content: space-between; margin-bottom: 4px; font-weight: 600; }
   #calendar .legend { font-size: 12px; color: var(--muted); margin-top: 6px; }
   .stage { position: relative; background: #000; border-radius: var(--radius); overflow: hidden; aspect-ratio: 16 / 9; max-height: 56vh; width: 100%; }
@@ -84,9 +84,9 @@
   <main>
     <div class="bar">
       <label>Camera <select id="stream"></select></label>
-      <button id="dayBack" title="Previous day with recordings">&#9664;</button>
+      <button id="dayBack" title="Previous day with recordings" aria-label="Previous day with recordings">&#9664;</button>
       <input type="date" id="day" aria-label="Day">
-      <button id="dayOn" title="Next day with recordings">&#9654;</button>
+      <button id="dayOn" title="Next day with recordings" aria-label="Next day with recordings">&#9654;</button>
       <button id="latest">Latest</button>
       <button id="reload">Refresh</button>
       <span id="storage" data-admin></span>
@@ -97,9 +97,9 @@
     <div class="finder">
       <div id="calendar">
         <div class="bar">
-          <button id="monthBack" title="Previous month">&#9664;</button>
+          <button id="monthBack" title="Previous month" aria-label="Previous month">&#9664;</button>
           <span id="month"></span>
-          <button id="monthOn" title="Next month">&#9654;</button>
+          <button id="monthOn" title="Next month" aria-label="Next month">&#9654;</button>
         </div>
         <table><thead><tr><th>Mo</th><th>Tu</th><th>We</th><th>Th</th><th>Fr</th><th>Sa</th><th>Su</th></tr></thead><tbody id="weeks"></tbody></table>
         <div class="legend">Days with recordings are marked.</div>
@@ -128,8 +128,8 @@
         <button id="zoomIn">Zoom in</button>
         <button id="zoomOut">Zoom out</button>
         <button id="zoomDay">Whole day</button>
-        <button id="panBack" title="Earlier">&#9664;</button>
-        <button id="panOn" title="Later">&#9654;</button>
+        <button id="panBack" title="Earlier" aria-label="Earlier">&#9664;</button>
+        <button id="panOn" title="Later" aria-label="Later">&#9654;</button>
         <span id="pointer"></span>
       </div>
       <div id="ruler" aria-hidden="true"></div>

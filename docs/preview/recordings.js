@@ -144,7 +144,7 @@
     zoneNote(list || [], from);
     const total = parts.reduce((sum, p) => sum + p.end - p.start, 0);
     $('dayInfo').textContent = niceDay(from) + ': ' + (parts.length ? length(total) + ' recorded in ' + parts.length + (parts.length === 1 ? ' part' : ' parts') : 'no recordings');
-    if (!playing) cover(parts.length ? 'Click the timeline to watch from that time.' : 'No recordings on this day.');
+    if (!playing && !fileName) cover(parts.length ? 'Click the timeline to watch from that time.' : 'No recordings on this day.');
     drawCalendar();
     draw();
   }

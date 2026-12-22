@@ -54,7 +54,7 @@
   }
 
   // The text with one camera changed: its address without login, user name, new
-  // password (empty: as it was) and whether it is recorded.
+  // password (empty: as it was, for the same host and user) and whether it is recorded.
   function changeCamera(text, name, want) {
     const was = configured(text).cameras.find((c) => c.name === name);
     if (!was) throw new Error(name + ' is not in mediamtx.yml anymore.');
@@ -67,6 +67,9 @@
       if (to.user || to.password) throw new Error('Type the user name and password in their own fields, not in the address.');
       if (want.password && !want.user) throw new Error('A password needs a user name.');
       const user = old && want.user === plain(old.user) ? old.user : encodeURIComponent(want.user);
+      // As in the app's own list: a saved password goes only where it went before.
+      if (old && old.password && want.user && !want.password && (to.host !== old.host || want.user !== plain(old.user)))
+        throw new Error('Type the password again when you change the address or the user name.');
       const password = want.password ? encodeURIComponent(want.password) : old && user ? old.password : '';
       const source = to.scheme + (user ? user + (password ? ':' + password : '') + '@' : '') + to.host + to.rest;
       if (!old || source !== old.scheme + (old.user ? old.user + (old.password ? ':' + old.password : '') + '@' : '') + old.host + old.rest)
