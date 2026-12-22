@@ -26,6 +26,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
   app can read and are not shown again. `mediamtx.yml` is not changed.
 - The Cameras page can record a camera: choose a disk and how many days to keep,
   without setting `recordPath` in the configuration.
+- Two saves within a second both take effect. MediaMTX overlooked the second one
+  until the next restart.
 - Saving checks the configuration with MediaMTX first. One it refuses is not
   saved, and the page shows the reason, instead of MediaMTX failing to start.
 - The editor points out user names and passwords in source URLs with characters
