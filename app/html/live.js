@@ -106,8 +106,8 @@
       pc.addTransceiver('audio', { direction: 'recvonly' });
       pc.ontrack = (e) => {
         stream.addTrack(e.track);
-        // MediaMTX answers with sound only when the browser can play it.
-        if (e.track.kind === 'audio') this.sound.hidden = false;
+        // There is always a sound track; this comes when there is sound on it.
+        if (e.track.kind === 'audio') e.track.onunmute = () => { this.sound.hidden = this.pc !== pc; };
       };
       pc.onconnectionstatechange = () => {
         if (this.pc !== pc) return;
