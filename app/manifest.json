@@ -26,7 +26,7 @@
       "version": "1.23.0"
     },
     "configuration": {
-      "settingPage": "index.html",
+      "settingPage": "live.html",
       "httpConfig": [
         {
           "type": "fastCgi",

@@ -43,7 +43,8 @@ router" that routes media streams from one end to the other.
 - **Built-in web configuration editor:** edit `mediamtx.yml` directly from the
   browser with YAML syntax highlighting, then save and restart the server to
   apply changes. No SSH or SFTP needed.
-- **Cameras page:** add, change and remove Axis cameras without writing YAML.
+- **Cameras page:** add, change and remove Axis cameras without writing YAML. The
+  cameras in `mediamtx.yml` are listed too, with a link to their settings.
   Their passwords are kept apart from the configuration and never shown again.
 - **All settings page:** every MediaMTX setting with its help text, default and
   a field of the right kind, so `mediamtx.yml` does not have to be edited by hand.
@@ -100,8 +101,8 @@ The recommended way to install is to use the pre-built `.eap` file from the
 A working default configuration is installed automatically the first time the
 app runs, so the server is usable immediately.
 
-To change the configuration, open the app's settings page (click **Open** on the
-Apps page, or browse to `https://<device ip>/local/MediaMTX/index.html`). The
+To change the configuration, open the app (click **Open** on the Apps page) and
+choose **Configuration**, or browse to `https://<device ip>/local/MediaMTX/index.html`. The
 page provides a full editor for `mediamtx.yml`:
 
 - **Reload:** reload the current configuration from the device.

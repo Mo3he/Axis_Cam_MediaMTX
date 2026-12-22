@@ -112,6 +112,7 @@
         <label>Keep for (days)
           <input type="number" name="days" min="0" max="3650" required>
           <small>Older recordings are deleted. 0 keeps them until you delete them. Recording stops when the disk is full.</small>
+          <small id="daysHint"></small>
         </label>
       </div>
       <div class="actions">
@@ -127,11 +128,13 @@
     </form>
     <div class="note">
       Passwords are kept in a file only this app can read, and are never shown again. Cameras written in
-      <code>mediamtx.yml</code> are not listed here: change them on the Configuration page.
+      <code>mediamtx.yml</code> are changed there: <b>Settings</b> opens the page for it.
     </div>
   </main>
   </div>
 
+  <script src="yml.js"></script>
+  <script src="configured.js"></script>
   <script>
     const statusEl = document.getElementById('status');
     const rows = document.getElementById('rows');
@@ -188,12 +191,13 @@
 
     const gb = (bytes) => (bytes / 1e9).toFixed(1) + ' GB';
 
-    function showStorage(s) {
+    function showStorage(s, conf) {
       if (storageEdited) return;
+      const disk = s.areas.find((a) => a.name === diskOf(s.yamlPath));
       const area = storage.elements.area;
       area.textContent = '';
       const option = (value, text) => area.add(new Option(text, value));
-      if (s.yamlPath) option('', 'As set in mediamtx.yml');
+      if (s.yamlPath) option('', disk ? disk.name + ', ' + gb(disk.free) + ' free of ' + gb(disk.total) : 'As set in mediamtx.yml');
       else if (!s.area) option('', s.areas.length ? 'Choose a disk' : 'No disk found');
       if (!s.yamlPath) {
         for (const a of s.areas) option(a.name, a.name + ', ' + gb(a.free) + ' free of ' + gb(a.total));
@@ -202,19 +206,24 @@
       area.value = s.yamlPath ? '' : s.area;
       area.disabled = !!s.yamlPath;
       // Until days are saved here, those of the configuration count.
-      storage.elements.days.value = s.saved ? s.days : s.yamlPath ? '' : 7;
-      storage.elements.days.placeholder = s.yamlPath ? 'As set in mediamtx.yml' : '';
+      storage.elements.days.value = s.saved ? s.days : !s.yamlPath ? 7 : conf && conf.days !== null ? conf.days : '';
+      storage.elements.days.placeholder = s.yamlPath ? conf ? conf.keep : 'As set in mediamtx.yml' : '';
+      document.getElementById('daysHint').textContent = conf && conf.cameras.length
+        ? 'For the cameras added on this page. Those in mediamtx.yml follow recordDeleteAfter there: ' + conf.keep + '.' : '';
       savedArea = s.yamlPath ? '' : s.area;
       document.getElementById('areaHint').textContent = s.yamlPath
-        ? 'recordPath in the configuration decides: ' + s.yamlPath
+        ? 'Set by recordPath in mediamtx.yml: ' + s.yamlPath
         : 'An SD card or the disk of a recorder.';
     }
 
     async function load() {
       try {
-        const list = await fetch('config.cgi?action=cameras', { cache: 'no-store' }).then(answer);
+        const get = (action) => fetch('config.cgi?action=' + action, { cache: 'no-store' }).then(answer);
+        // Without the configuration the page still works, with less to show.
+        const [list, conf] = await Promise.all([get('cameras'),
+          get('settings').then((file) => configured(file.text)).catch(() => null)]);
         pending.classList.toggle('open', list.pending);
-        showStorage(list.storage);
+        showStorage(list.storage, conf);
         document.getElementById('viewersOn').checked = list.viewers;
         rows.textContent = '';
         for (const cam of list.cameras) {
@@ -231,9 +240,30 @@
           button(actions, 'Remove', () => remove(cam));
           rows.appendChild(tr);
         }
-        document.getElementById('empty').style.display = list.cameras.length ? 'none' : 'block';
+        // One that is on this page too is shown above.
+        const yaml = Object.keys(list.yaml || {}).filter((n) => isCamera(n) && !list.cameras.some((c) => c.name === n));
+        for (const name of yaml) {
+          const cam = conf && conf.cameras.find((c) => c.name === name);
+          const tr = document.createElement('tr');
+          cell(tr, name, 'name');
+          cell(tr, cam ? cam.address : '');
+          cell(tr, cam ? cam.user : '');
+          cell(tr, 'As sent');
+          cell(tr, 'As sent');
+          cell(tr, cam ? cam.record ? 'On' : 'Off' : '');
+          cell(tr, ...(list.yaml[name] ? ['Receiving video', 'ok']
+            : list.yaml[name] === false ? cam && cam.onDemand ? ['Starts when somebody watches', ''] : ['No video', 'err'] : ['Unknown', '']));
+          const a = document.createElement('a');
+          a.href = 'settings.html#path:' + encodeURIComponent(name);
+          a.textContent = 'Settings';
+          a.title = 'This camera is in mediamtx.yml';
+          cell(tr, '').appendChild(a);
+          rows.appendChild(tr);
+        }
+        document.getElementById('empty').style.display = list.cameras.length + yaml.length ? 'none' : 'block';
         addButton.disabled = list.cameras.length >= list.max;
-        setStatus(list.cameras.length + ' of ' + list.max + ' cameras', 'ok');
+        setStatus(yaml.length ? list.cameras.length + yaml.length + ' cameras, ' + yaml.length + ' of them in mediamtx.yml'
+          : list.cameras.length + ' of ' + list.max + ' cameras', 'ok');
         return list;
       } catch (e) {
         setStatus('Load failed: ' + e.message, 'err');

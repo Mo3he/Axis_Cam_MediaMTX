@@ -1946,7 +1946,7 @@ static char* fetch_paths(int port) {
 
 /* 1 when the path has video now. "ready" follows "name" in each item. */
 static int path_ready(const char* paths, const char* name) {
-    char key[CAMERA_NAME_MAX + 16];
+    char key[512];
     snprintf(key, sizeof(key), "\"name\":\"%s\"", name);
     const char* item = strstr(paths, key);
     const char* next = item ? strstr(item + 1, "\"name\":\"") : NULL;
@@ -2032,7 +2032,22 @@ static void put_storage(FCGX_Request* r) {
     FCGX_FPrintF(r->out, "]}");
 }
 
-/* The list without passwords: only whether one is set. */
+struct yaml_ready {
+    FCGX_Request* r;
+    const char*   paths;
+    int           first;
+};
+
+static void put_yaml_ready(const char* name, void* arg) {
+    struct yaml_ready* y = arg;
+    FCGX_PutStr(y->first ? "\"" : ",\"", y->first ? 1 : 2, y->r->out);
+    json_puts_escaped(y->r->out, name);
+    FCGX_FPrintF(y->r->out, "\":%s", !y->paths ? "null" : path_ready(y->paths, name) ? "true" : "false");
+    y->first = 0;
+}
+
+/* The list without passwords: only whether one is set. Of the paths in
+ * mediamtx.yml only whether they have video: the page reads the rest there. */
 static void send_cameras(FCGX_Request* r) {
     camera_t* cams = calloc(CAMERAS_MAX, sizeof(*cams));
     int       n    = -1;
@@ -2072,7 +2087,10 @@ static void send_cameras(FCGX_Request* r) {
                      yaml_has_path(CONF_FILE, c->name) ? "true" : "false",
                      !paths ? "null" : path_ready(paths, c->name) ? "true" : "false");
     }
-    FCGX_FPrintF(r->out, "]}");
+    struct yaml_ready y = {r, paths, 1};
+    FCGX_FPrintF(r->out, "],\"yaml\":{");
+    yaml_paths(CONF_FILE, put_yaml_ready, &y);
+    FCGX_FPrintF(r->out, "}}");
     free(paths);
     free(cams);
 }

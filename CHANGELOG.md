@@ -9,6 +9,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 - The Live page shows the video of every camera, all at the same time, also over
   HTTPS. It needs UDP port 8189 of the device. The links to the players stay.
+- **Open** on the device's Apps page now opens the Live page instead of the
+  configuration editor.
 - New look for every page, closer to the camera's own web pages: a menu on the left,
   and a light and a dark theme with a button to change it.
 - New All settings page: every setting of the bundled MediaMTX version, global,
@@ -28,7 +30,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
   administrators. The Live page no longer loads the configuration.
 - New Cameras page: add, change and remove Axis cameras (address, login, codec,
   frame rate, audio) without writing YAML. Passwords are kept in a file only the
-  app can read and are not shown again. `mediamtx.yml` is not changed.
+  app can read and are not shown again. `mediamtx.yml` is not changed; the cameras
+  in it are listed too, with a link to their settings.
 - The Cameras page can record a camera: choose a disk and how many days to keep,
   without setting `recordPath` in the configuration.
 - Two saves within a second both take effect. MediaMTX overlooked the second one

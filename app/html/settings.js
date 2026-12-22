@@ -440,6 +440,8 @@
       sections = (await get('settings.json').then((r) => { if (!r.ok) throw new Error('settings.json: HTTP ' + r.status); return r.json(); })).sections;
       for (const scope of ['global', 'path'])
         orders[scope] = sections.filter((s) => s.scope === scope).flatMap((s) => s.settings.map((x) => x.name));
+      // The Cameras page links to one path: settings.html#path:name
+      if (location.hash.startsWith('#path:')) where = decodeURIComponent(location.hash.slice(1));
       await load();
       setStatus('');
     } catch (e) {
