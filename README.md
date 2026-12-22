@@ -295,7 +295,9 @@ otherwise stay on `fmp4`.
 The **Live** page (`https://<device ip>/local/MediaMTX/live.html`) shows the video
 of every camera and path in the configuration. All of them that are in sight play;
 one that is scrolled away, or in a browser tab nobody looks at, stops, to spare the
-device. Each open page gets a stream of its own for every video that plays.
+device. Each open page gets a stream of its own for every video that plays: ten
+cameras of 3 Mbit/s take about 35 Mbit/s per open page. Many devices have a 100 Mbit/s
+network port, which two such pages nearly fill. Use a lower bitrate for more viewers.
 
 - The video comes over WebRTC, always encrypted, so it also plays when the page is
   opened over HTTPS. The browser must be able to reach UDP port `8189` of the
