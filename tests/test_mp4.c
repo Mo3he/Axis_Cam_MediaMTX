@@ -618,6 +618,8 @@ static int test_validate_config(void) {
     CHECK(check_with("#!/bin/sh\nkill -9 $$\n", 5000, msg, sizeof(msg)) == -1);
     long long t0 = now_ms();
     CHECK(check_with("#!/bin/sh\nexec sleep 10\n", 300, msg, sizeof(msg)) == -1);
+    /* Its output is closed, but it goes on. */
+    CHECK(check_with("#!/bin/sh\nexec sleep 10 >&- 2>&-\n", 300, msg, sizeof(msg)) == -1);
     CHECK(now_ms() - t0 < 5000);
     return 0;
 }

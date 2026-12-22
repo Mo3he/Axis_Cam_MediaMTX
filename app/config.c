@@ -323,13 +323,23 @@ static int validate_config(const char* bin, const char* path, int timeout_ms, ch
     }
     close(fds[0]);
     msg[len] = '\0';
-    if (!done)
-        kill(pid, SIGKILL);
 
-    int status = 0;
-    while (waitpid(pid, &status, 0) < 0)
-        if (errno != EINTR)
-            return -1;
+    /* The end of its output is not yet its end, so the same limit goes on. */
+    int   status = 0;
+    pid_t ended  = 0;
+    while (done && (ended = waitpid(pid, &status, WNOHANG)) == 0) {
+        if (now_ms() >= deadline)
+            done = 0;
+        else
+            usleep(10000);
+    }
+    if (!done) {
+        kill(pid, SIGKILL);
+        while ((ended = waitpid(pid, &status, 0)) < 0 && errno == EINTR)
+            ;
+    }
+    if (ended < 0)
+        return -1;
     if (!done || !WIFEXITED(status)) {
         syslog(LOG_WARNING, "the configuration check did not finish; saving without it");
         return -1;

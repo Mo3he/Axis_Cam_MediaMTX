@@ -277,10 +277,14 @@
       const bad = Logins.findBadLogins(editor.value);
       loginWarn.classList.toggle('open', bad.length > 0);
       if (!bad.length) return;
-      const where = bad.map((b) => 'line ' + b.line + ' (' +
+      const where = (list) => list.map((b) => 'line ' + b.line + ' (' +
         b.chars.map((c) => c === ' ' ? 'space' : c).join(' ') + ')').join(', ');
-      loginWarn.firstElementChild.textContent =
-        'A user name or password in a URL has characters that must be percent-encoded: ' + where + '.';
+      const sure = bad.filter((b) => !b.unsure), unsure = bad.filter((b) => b.unsure);
+      loginWarn.firstElementChild.textContent = [
+        sure.length ? 'A user name or password in a URL has characters that must be percent-encoded: ' + where(sure) + '.' : '',
+        unsure.length ? 'If these characters belong to a password, percent-encode them yourself: ' + where(unsure) + '.' : ''
+      ].join(' ').trim();
+      document.getElementById('encodeLogins').hidden = !sure.length;
     }
 
     function showCheckError(msg) {

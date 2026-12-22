@@ -30,6 +30,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - Two saves within a second both take effect. MediaMTX overlooked the second one
   until the next restart.
 - A configuration that is cut off while it is sent is no longer saved.
+- **Encode them** leaves a URL alone whose path has an `@`, and one that can be read
+  in two ways.
 - Saving checks the configuration with MediaMTX first. One it refuses is not
   saved, and the page shows the reason, instead of MediaMTX failing to start.
 - The editor points out user names and passwords in source URLs with characters

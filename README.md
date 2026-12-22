@@ -198,9 +198,14 @@ encoded, for example:
 | `/` | `%2F` | space | `%20` |
 
 The editor points out the lines that need it, and **Encode them** fixes them.
-It cannot see one case: a password that really contains a `%` followed by two
-hexadecimal digits, such as `50%25off`, looks already encoded. Write its `%` as
-`%25` yourself.
+Two cases it leaves to you:
+
+- A password that really contains a `%` followed by two hexadecimal digits, such as
+  `50%25off`, looks already encoded and is not pointed out. Write its `%` as `%25`.
+- Digits followed by `?`, `/` or `#`, as in `root:2024?x@host`, look like a host
+  and port, and `user:p@ss/w@host` can be read in two ways as well. The editor
+  points these lines out but does not change them. When the first part looks like
+  an address, as in `my.name:2024?x@host`, it cannot tell and says nothing.
 
 ### Changes made through the MediaMTX Control API are not saved
 
