@@ -9,8 +9,9 @@
 <style>
   td button { margin-right: 6px; }
   #rows td:last-child { white-space: nowrap; text-align: right; }
-  #pending, #form { display: none; }
-  #pending.open, #form.open { display: block; }
+  #pending, #form, #yamlForm { display: none; }
+  #pending.open, #form.open, #yamlForm.open { display: block; }
+  .fields .wide { grid-column: 1 / -1; }
   .fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 14px 16px; max-width: 1000px; }
   .fields label { display: block; min-width: 0; font-size: 12.5px; font-weight: 600; }
   .fields input:not([type=checkbox]), .fields select { display: block; width: 100%; margin-top: 4px; font-weight: 400; }
@@ -93,6 +94,32 @@
       </div>
     </form>
 
+    <form id="yamlForm" class="card" autocomplete="off">
+      <h2 id="yamlTitle"></h2>
+      <div class="fields">
+        <label class="wide">Address
+          <input type="text" name="url" maxlength="1000" autocapitalize="off" spellcheck="false">
+          <small id="urlHint"></small>
+        </label>
+        <label>User name
+          <input type="text" name="user" maxlength="128" autocomplete="off" autocapitalize="off" spellcheck="false">
+        </label>
+        <label>Password
+          <input type="password" name="password" maxlength="255" autocomplete="new-password">
+          <small id="yamlPassHint"></small>
+        </label>
+        <label class="check"><input type="checkbox" name="record"> Record
+          <small id="yamlRecordHint"></small>
+        </label>
+      </div>
+      <div class="actions">
+        <button type="submit" class="primary">Save</button>
+        <button type="button" id="yamlCancel">Cancel</button>
+        <a id="yamlMore">All settings of this camera</a>
+        <span id="yamlError" class="err" role="alert"></span>
+      </div>
+    </form>
+
     <div class="card flush">
     <table id="table" class="rows">
       <thead>
@@ -127,8 +154,8 @@
       <span id="viewersError" class="err" role="alert"></span>
     </form>
     <div class="note">
-      Passwords are kept in a file only this app can read, and are never shown again. Cameras written in
-      <code>mediamtx.yml</code> are changed there: <b>Settings</b> opens the page for it.
+      Passwords are kept in a file only this app can read, and are never shown again. Changes to cameras
+      written in <code>mediamtx.yml</code> are saved in that file and used at once.
     </div>
   </main>
   </div>
@@ -147,6 +174,8 @@
     let savedArea = '';
     let storageEdited = false; // a refresh keeps what is being typed
     let editing = null; // the camera being changed, or null when adding
+    const yamlForm = document.getElementById('yamlForm');
+    let yamlFile = null; // the configuration without its passwords, and its version
 
     function setStatus(msg, kind) {
       statusEl.textContent = msg;
@@ -221,7 +250,7 @@
         const get = (action) => fetch('config.cgi?action=' + action, { cache: 'no-store' }).then(answer);
         // Without the configuration the page still works, with less to show.
         const [list, conf] = await Promise.all([get('cameras'),
-          get('settings').then((file) => configured(file.text)).catch(() => null)]);
+          get('settings').then((file) => configured((yamlFile = file).text)).catch(() => null)]);
         pending.classList.toggle('open', list.pending);
         showStorage(list.storage, conf);
         document.getElementById('viewersOn').checked = list.viewers;
@@ -253,11 +282,11 @@
           cell(tr, cam ? cam.record ? 'On' : 'Off' : '');
           cell(tr, ...(list.yaml[name] ? ['Receiving video', 'ok']
             : list.yaml[name] === false ? cam && cam.onDemand ? ['Starts when somebody watches', ''] : ['No video', 'err'] : ['Unknown', '']));
-          const a = document.createElement('a');
-          a.href = 'settings.html#path:' + encodeURIComponent(name);
-          a.textContent = 'Settings';
-          a.title = 'This camera is in mediamtx.yml';
-          cell(tr, '').appendChild(a);
+          const actions = cell(tr, '');
+          if (cam) {
+            button(actions, 'Edit', () => openYaml(cam));
+            button(actions, 'Remove', () => removeYaml(cam));
+          }
           rows.appendChild(tr);
         }
         document.getElementById('empty').style.display = list.cameras.length + yaml.length ? 'none' : 'block';
@@ -272,6 +301,7 @@
     }
 
     function openForm(cam) {
+      closeYaml();
       editing = cam;
       form.reset();
       formError.textContent = '';
@@ -290,6 +320,70 @@
       }
       form.classList.add('open');
       form.elements[cam ? 'host' : 'name'].focus();
+    }
+
+    // --- cameras in mediamtx.yml ---
+
+    function openYaml(cam) {
+      closeForm();
+      yamlForm.reset();
+      yamlForm.dataset.name = cam.name;
+      document.getElementById('yamlError').textContent = '';
+      document.getElementById('yamlTitle').textContent = 'Edit ' + cam.name;
+      for (const key of ['url', 'user']) yamlForm.elements[key].value = cam[key];
+      yamlForm.elements.record.checked = cam.record;
+      document.getElementById('urlHint').textContent = cam.url ? 'Without the user name and password.'
+        : 'Empty: ' + (cam.address === 'Sent to this device' ? 'the camera sends its video to this device.' : cam.address);
+      document.getElementById('yamlPassHint').textContent = cam.hasPassword ? 'A password is saved. Leave empty to keep it.' : 'Any characters.';
+      document.getElementById('yamlRecordHint').textContent = 'All the time. ' + (/^0+[a-z]*$/.test(cam.keep) ? 'Recordings stay until you delete them.'
+        : 'Recordings are deleted after ' + cam.keep + ', also when this is turned off.');
+      document.getElementById('yamlMore').href = 'settings.html#path:' + encodeURIComponent(cam.name);
+      yamlForm.classList.add('open');
+      yamlForm.scrollIntoView({ block: 'nearest' });
+      yamlForm.elements.url.focus();
+    }
+
+    function closeYaml() {
+      yamlForm.classList.remove('open');
+      yamlForm.reset();
+    }
+
+    // MediaMTX checks the configuration before it is saved, and reads it by itself.
+    async function saveYaml(text) {
+      if (text === yamlFile.text) return;
+      setStatus('MediaMTX checks the settings...');
+      try {
+        await fetch('config.cgi?action=settings-save&version=' + encodeURIComponent(yamlFile.version),
+          { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: text }).then(answer);
+      } finally {
+        await load();
+      }
+      setTimeout(load, 5000); // the camera connects again
+    }
+
+    yamlForm.onsubmit = async (e) => {
+      e.preventDefault();
+      const el = yamlForm.elements;
+      const error = document.getElementById('yamlError');
+      error.textContent = '';
+      try {
+        await saveYaml(changeCamera(yamlFile.text, yamlForm.dataset.name,
+          { url: el.url.value, user: el.user.value, password: el.password.value, record: el.record.checked }));
+        closeYaml();
+      } catch (err) {
+        error.textContent = err.message;
+      }
+    };
+    document.getElementById('yamlCancel').onclick = closeYaml;
+
+    async function removeYaml(cam) {
+      if (!confirm('Remove ' + cam.name + ' with all its settings from mediamtx.yml? What it recorded is not removed now.')) return;
+      try {
+        await saveYaml(Yml.remove(yamlFile.text, ['paths', cam.name]));
+        closeYaml();
+      } catch (e) {
+        setStatus('Remove failed: ' + e.message, 'err');
+      }
     }
 
     function closeForm() {
