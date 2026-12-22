@@ -44,7 +44,7 @@ router" that routes media streams from one end to the other.
   browser with YAML syntax highlighting, then save and restart the server to
   apply changes. No SSH or SFTP needed.
 - **Cameras page:** add, change and remove Axis cameras without writing YAML. The
-  cameras in `mediamtx.yml` are listed too, with a link to their settings.
+  cameras in `mediamtx.yml` are listed too, and can be changed there.
   Their passwords are kept apart from the configuration and never shown again.
 - **All settings page:** every MediaMTX setting with its help text, default and
   a field of the right kind, so `mediamtx.yml` does not have to be edited by hand.

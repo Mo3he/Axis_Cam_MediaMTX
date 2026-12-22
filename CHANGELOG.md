@@ -30,8 +30,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
   administrators. The Live page no longer loads the configuration.
 - New Cameras page: add, change and remove Axis cameras (address, login, codec,
   frame rate, audio) without writing YAML. Passwords are kept in a file only the
-  app can read and are not shown again. `mediamtx.yml` is not changed; the cameras
-  in it are listed too, with a link to their settings.
+  app can read and are not shown again. The cameras in
+  `mediamtx.yml` are listed too: change their address, login and recording, or
+  remove them. Comments and all other settings in the file stay.
 - The Cameras page can record a camera: choose a disk and how many days to keep,
   without setting `recordPath` in the configuration.
 - Two saves within a second both take effect. MediaMTX overlooked the second one
