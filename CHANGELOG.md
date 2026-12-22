@@ -5,8 +5,9 @@ links to its full release notes on GitHub.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
-## Unreleased
+## 1.23.0-1 - 2026-12-22
 
+- Changes to the app; still upstream 1.23.0.
 - The Live page shows the video of every camera, all at the same time, also over
   HTTPS. It needs UDP port 8189 of the device. The links to the players stay.
 - **Open** on the device's Apps page now opens the Live page instead of the
