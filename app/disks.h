@@ -30,7 +30,8 @@ struct disks_hooks {
     void (*record_base)(char* out, size_t outsz); /* the folder for recordings, or "" */
     void (*stop_answers)(void);    /* ends the answers that MediaMTX is sending from recordings */
     const char* const* watch;      /* files whose change makes MediaMTX read its settings again; NULL ends it */
-    const char* record_off_file;   /* there while MediaMTX has to start without recording */
+    const char* record_off_file;   /* the disks that MediaMTX must not record to when it starts, one per line */
+    const char* paused_file;       /* there while recording is off through the Control API */
 };
 
 /* Starts to follow the disks, in a thread of its own. */

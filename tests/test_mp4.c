@@ -14,6 +14,13 @@
 static int test_disk_away;
 int disks_start(const struct disks_hooks* hooks) { (void)hooks; return 0; }
 int disk_away(const char* path) { return test_disk_away && strncmp(path, STORAGE_AREAS_DIR "/", strlen(STORAGE_AREAS_DIR "/")) == 0; }
+int disk_of_path(const char* path, char* area, size_t areasz) {
+    size_t n = strlen(STORAGE_AREAS_DIR "/");
+    if (strncmp(path, STORAGE_AREAS_DIR "/", n) != 0)
+        return 0;
+    snprintf(area, areasz, "%.*s", (int)strcspn(path + n, "/"), path + n);
+    return 1;
+}
 int disk_mounted(const char* area, struct statvfs* vfs) {
     char root[PATH_MAX];
     snprintf(root, sizeof(root), STORAGE_AREAS_DIR "/%s/root", area);
@@ -670,16 +677,38 @@ static int test_endpoints(void) {
 
 /* What MediaMTX is started with when it must not record and has no Control API. */
 static int test_no_record(void) {
+    static const char card[] = STORAGE_AREAS_DIR "/SD_DISK/root/r", share[] = STORAGE_AREAS_DIR "/NetworkShare/root/r";
+    char   all[PATH_MAX];
     char*  text = NULL;
     size_t len  = 0;
-    FILE*  f    = open_memstream(&text, &len);
-    put_no_record("hall2", f);
-    put_no_record("Hall", f); /* no variable can name these */
-    put_no_record("all_others", f);
-    put_no_record("~^x", f);
+    mkdir(APPDIR, 0755);
+    mkdir(APPDIR "/localdata", 0755);
+    FILE* f = fopen(CONF_FILE, "w");
+    CHECK(f != NULL);
+    fprintf(f, "pathDefaults:\n  record: yes\n  recordPath: %s/%%path/%%Y\npaths:\n  hall2:\n    record: yes\n  Hall:\n"
+               "    record: yes\n  other:\n    recordPath: %s/%%path/%%Y\n  still:\n    record: no\n"
+               "    recordPath: %s/%%path/%%Y\n", card, share, share);
     fclose(f);
-    CHECK(strcmp(text, "MTX_PATHS_HALL2_RECORD=no\n") == 0);
+    f = fopen(NOREC_FILE, "w");
+    fprintf(f, "HDD_DISK\nSD_DISK\n");
+    fclose(f);
+    get_yaml_record_base(all, sizeof(all));
+    CHECK(must_not_record(all) && !must_not_record(share) && !must_not_record("/tmp"));
+    f = open_memstream(&text, &len);
+    put_camera_env(f);
+    fclose(f);
+    /* The card is off; what is on the share goes on, and no variable can name Hall. */
+    CHECK(strcmp(text, "MTX_PATHDEFAULTS_RECORD=no\nMTX_PATHS_HALL2_RECORD=no\nMTX_PATHS_OTHER_RECORD=yes\n") == 0);
     free(text);
+    unlink(NOREC_FILE);
+    f = open_memstream(&text, &len);
+    put_camera_env(f);
+    fclose(f);
+    CHECK(text[0] == '\0');
+    free(text);
+    unlink(CONF_FILE);
+    rmdir(APPDIR "/localdata");
+    rmdir(APPDIR);
     return 0;
 }
 

@@ -70,7 +70,8 @@ extern char** environ;
 #define DEFAULT_FILE APPDIR "/mediamtx.defaults.yml"
 #define PID_FILE     APPDIR "/mediamtx.pid"
 #define FAILS_FILE   APPDIR "/mediamtx.fails"
-#define NOREC_FILE   APPDIR "/mediamtx.norecord" /* there while MediaMTX has to start without recording */
+#define NOREC_FILE   APPDIR "/mediamtx.norecord" /* the disks not to record to, only when the Control API cannot turn it off */
+#define PAUSED_FILE  APPDIR "/mediamtx.paused"
 #define TMP_FILE     LOCALDATA "/mediamtx.yml.tmp" /* .<tid> appended per thread */
 #define BAK_FILE     LOCALDATA "/mediamtx.yml.bak"
 
@@ -2386,14 +2387,52 @@ static void handle_viewers(FCGX_Request* r) {
         send_error(r, "500 Internal Server Error", "Cannot save this.");
 }
 
+/* 1 when the folder is on one of the disks in NOREC_FILE. */
+static int must_not_record(const char* folder) {
+    char  area[STORAGE_AREA_NAME_MAX + 1], line[STORAGE_AREA_NAME_MAX + 2];
+    int   found = 0;
+    FILE* f     = disk_of_path(folder, area, sizeof(area)) ? fopen(NOREC_FILE, "r") : NULL;
+    if (!f)
+        return 0;
+    while (!found && fgets(line, sizeof(line), f)) {
+        line[strcspn(line, "\n")] = '\0';
+        found = strcmp(line, area) == 0;
+    }
+    fclose(f);
+    return found;
+}
+
+/* Where a path of mediamtx.yml is recorded: its own recordPath, or that of all. */
+static void path_folder(const char* name, const char* all, char* out, size_t outsz) {
+    if (!yaml_setting(CONF_FILE, name, "recordPath", out, outsz) || !out[0])
+        snprintf(out, outsz, "%s", all);
+    record_folder(out);
+}
+
+struct record_env {
+    FILE*       out;
+    const char* all;          /* the folder of pathDefaults */
+    int         defaults_off; /* recording was on there, and is turned off */
+};
+
 /* A variable can only name a path of lowercase letters and digits. */
-static void put_no_record(const char* name, void* out) {
+static void put_path_record(const char* name, void* arg) {
+    const struct record_env* e = arg;
+    char                     folder[PATH_MAX], own[16];
+    const char*              record = NULL;
     if (!*name || name[strspn(name, "abcdefghijklmnopqrstuvwxyz0123456789")])
         return;
-    fprintf(out, "MTX_PATHS_");
+    path_folder(name, e->all, folder, sizeof(folder));
+    if (must_not_record(folder))
+        record = "no";
+    else if (e->defaults_off && (!yaml_setting(CONF_FILE, name, "record", own, sizeof(own)) || !own[0]))
+        record = "yes"; /* it follows pathDefaults, but is on another disk */
+    if (!record)
+        return;
+    fprintf(e->out, "MTX_PATHS_");
     for (; *name; name++)
-        fputc(toupper((unsigned char)*name), out);
-    fprintf(out, "_RECORD=no\n");
+        fputc(toupper((unsigned char)*name), e->out);
+    fprintf(e->out, "_RECORD=%s\n", record);
 }
 
 /* The variables of the cameras, one per line. -1 when the list cannot be read. */
@@ -2404,12 +2443,21 @@ static int put_camera_env(FILE* out) {
     storage_t storage;
     int       saved = storage_load(STORAGE_FILE, &storage);
     get_yaml_record_base(base, sizeof(base));
-    int no_record = access(NOREC_FILE, F_OK) == 0; /* only when the Control API cannot turn it off */
-    for (int i = 0; i < n && no_record; i++)
-        cams[i].record = 0;
-    if (no_record) {
-        fprintf(out, "MTX_PATHDEFAULTS_RECORD=no\n");
-        yaml_paths(CONF_FILE, put_no_record, out);
+    if (access(NOREC_FILE, F_OK) == 0) {
+        char all[PATH_MAX], folder[PATH_MAX], on[16] = "";
+        get_camera_base(all, sizeof(all));
+        for (int i = 0; i < n; i++) {
+            path_folder(cams[i].name, all, folder, sizeof(folder));
+            if (must_not_record(folder))
+                cams[i].record = 0;
+        }
+        struct record_env e = {out, base, 0};
+        if (must_not_record(base)) {
+            yaml_setting(CONF_FILE, "", "record", on, sizeof(on));
+            e.defaults_off = !strcasecmp(on, "yes") || !strcasecmp(on, "true") || !strcasecmp(on, "on");
+            fprintf(out, "MTX_PATHDEFAULTS_RECORD=no\n");
+        }
+        yaml_paths(CONF_FILE, put_path_record, &e);
     }
     if (n > 0)
         cameras_print_env(out, cams, n, saved ? &storage : NULL, base[0] != '\0');
@@ -2867,7 +2915,8 @@ int main(int argc, char** argv) {
     static const char* const watch[] = {CONF_FILE, PID_FILE, NULL};
     disks_start(&(struct disks_hooks){.api_port = api_port, .restart = restart_for_disks, .mediamtx = mediamtx_pid,
                                       .record_base = get_record_base,
-                                      .stop_answers = stop_answers, .watch = watch, .record_off_file = NOREC_FILE});
+                                      .stop_answers = stop_answers, .watch = watch, .record_off_file = NOREC_FILE,
+                                      .paused_file = PAUSED_FILE});
 
     for (long tid = 1; tid < NUM_WORKERS; tid++) {
         pthread_t t;

@@ -203,18 +203,41 @@ static void clear_memory(const char* area) {
     nftw(root, remove_entry, 16, FTW_DEPTH | FTW_PHYS | FTW_MOUNT);
 }
 
-static gboolean without_recording; /* MediaMTX was started again without it */
-static pid_t    restarted_pid;     /* the process that was told to stop for that */
+/* The disks that MediaMTX was started again without recording to, for when the
+ * Control API does not do it; the same as in record_off_file. Paths on other
+ * disks go on, so one that never comes back keeps nothing off. */
+static char     off[8][STORAGE_AREA_NAME_MAX + 1];
+static int      off_count;
+static gboolean restarting;    /* MediaMTX was told to stop for that, */
+static pid_t    restarted_pid; /* this process, and the next one is not seen yet */
 
-/* For when the Control API does not do it. */
-static void restart_without_recording(void) {
-    FILE* f = fopen(hooks.record_off_file, "w");
+static gboolean is_off(const char* area) {
+    for (int i = 0; i < off_count; i++)
+        if (strcmp(off[i], area) == 0)
+            return TRUE;
+    return FALSE;
+}
+
+static void restart_with_off(void) {
+    FILE* f = off_count ? fopen(hooks.record_off_file, "w") : NULL;
+    for (int i = 0; f && i < off_count; i++)
+        fprintf(f, "%s\n", off[i]);
     if (f)
         fclose(f);
-    syslog(LOG_WARNING, "restarting MediaMTX without recording");
-    without_recording = TRUE;
-    restarted_pid     = hooks.mediamtx();
+    if (!off_count)
+        unlink(hooks.record_off_file);
+    restarting    = TRUE;
+    restarted_pid = hooks.mediamtx();
     hooks.restart();
+}
+
+static void restart_without_recording(const char* area) {
+    follow(area);
+    if (is_off(area) || off_count == (int)G_N_ELEMENTS(off))
+        return;
+    g_strlcpy(off[off_count++], area, sizeof(off[0]));
+    syslog(LOG_WARNING, "restarting MediaMTX without recording to %s", area);
+    restart_with_off();
 }
 
 /* 0 while MediaMTX is down for that restart, or has only just started: what it
@@ -223,7 +246,7 @@ static gboolean is_up_again(void) {
     static pid_t  seen;
     static gint64 since;
     pid_t         pid = hooks.mediamtx();
-    if (restarted_pid <= 0)
+    if (!restarting)
         return TRUE;
     if (pid <= 0 || pid == restarted_pid)
         return FALSE;
@@ -233,26 +256,62 @@ static gboolean is_up_again(void) {
     }
     if (now_ms() - since < UP_MS)
         return FALSE;
-    restarted_pid = 0;
+    restarting = FALSE;
     return TRUE;
 }
 
-/* A disk that was the reason for it can be recorded to again, and none is away. */
+/* Those that can be recorded to again. */
 static void record_again(void) {
-    char base[PATH_MAX];
+    char     base[PATH_MAX], base_area[STORAGE_AREA_NAME_MAX + 1] = "";
+    gboolean again = FALSE;
     hooks.record_base(base, sizeof(base));
-    if (!without_recording || disk_away(base))
-        return;
-    for (int i = 0; i < target_count; i++) {
+    if (disk_away(base))
+        disk_of_path(base, base_area, sizeof(base_area));
+    for (int i = off_count - 1; i >= 0; i--) {
         struct statvfs vfs;
-        if (leaving_change(targets[i].area, 0) || !disk_mounted(targets[i].area, &vfs))
-            return;
+        if (leaving_change(off[i], 0) || !disk_mounted(off[i], &vfs) || strcmp(off[i], base_area) == 0)
+            continue;
+        syslog(LOG_INFO, "restarting MediaMTX with recording to %s", off[i]);
+        off_count--;
+        memmove(off[i], off[off_count], sizeof(off[0]));
+        again = TRUE;
     }
-    unlink(hooks.record_off_file);
-    without_recording = FALSE;
-    restarted_pid     = 0;
-    syslog(LOG_INFO, "restarting MediaMTX with recording");
-    hooks.restart();
+    if (again)
+        restart_with_off();
+}
+
+/* For the next start of this backend, should it end: MediaMTX goes on then, with
+ * recording off. */
+static void note_paused(gboolean paused) {
+    static gboolean noted;
+    if (paused == noted)
+        return;
+    noted   = paused;
+    FILE* f = paused ? fopen(hooks.paused_file, "w") : NULL;
+    if (f)
+        fclose(f);
+    if (!paused)
+        unlink(hooks.paused_file);
+}
+
+/* What this backend had turned off when it ended, if it did. The files are gone
+ * when the whole app starts. */
+static void take_over(void) {
+    char  line[STORAGE_AREA_NAME_MAX + 2];
+    FILE* f = fopen(hooks.record_off_file, "r");
+    while (f && off_count < (int)G_N_ELEMENTS(off) && fgets(line, sizeof(line), f)) {
+        line[strcspn(line, "\n")] = '\0';
+        if (!*line)
+            continue;
+        g_strlcpy(off[off_count++], line, sizeof(off[0]));
+        follow(line);
+    }
+    if (f)
+        fclose(f);
+    if (unlink(hooks.paused_file) == 0) {
+        syslog(LOG_INFO, "recording was off when the web backend ended: restarting MediaMTX");
+        restart_with_off();
+    }
 }
 
 /* Turns recording off or on where it has to be. Cheap while nothing changes. */
@@ -260,7 +319,7 @@ static void check_recording(gboolean force) {
     static gint64   busy_until, asked, silent_since;
     static gboolean trouble;
     gint64          now    = now_ms();
-    gboolean        change = force;
+    gboolean        change = force, paused = FALSE;
     if (settings_changed()) {
         recorder_forget();
         busy_until = now + BUSY_MS;
@@ -273,30 +332,34 @@ static void check_recording(gboolean force) {
             syslog(LOG_INFO, "%s: %s", targets[i].area, stop ? "away or full, not for recording now" : "there and has room, for recording again");
         }
         trouble = trouble || stop;
+        paused  = paused || stop;
     }
-    if (without_recording)
+    if (paused)
+        note_paused(TRUE); /* first, as the backend can end at any time */
+    if (off_count)
         record_again();
     if (!change && now >= busy_until && !(trouble && now - asked >= IDLE_MS))
         return;
     asked   = now;
-    int port = hooks.api_port();
-    int off  = recorder_update(port, must_stop, NULL);
-    trouble  = off > 0 || (off < 0 && port > 0);
-    if (off >= 0)
+    int port    = hooks.api_port();
+    int stopped = recorder_update(port, must_stop, NULL);
+    trouble     = stopped > 0 || (stopped < 0 && port > 0);
+    if (stopped >= 0) {
         silent_since = 0;
-    else {
-        char base[PATH_MAX];
+        note_paused(paused || stopped > 0);
+    } else {
+        char base[PATH_MAX], area[STORAGE_AREA_NAME_MAX + 1];
         hooks.record_base(base, sizeof(base));
         must_stop(base, NULL); /* so that this disk is followed */
         if (!silent_since)
             silent_since = now;
         if ((port <= 0 || now - silent_since >= SILENT_MS) && disk_away(base) && hooks.mediamtx() > 0 &&
-            !without_recording)
-            restart_without_recording();
+            disk_of_path(base, area, sizeof(area)))
+            restart_without_recording(area);
     }
     for (int i = 0; i < target_count; i++) {
         trouble = trouble || targets[i].stop;
-        if (targets[i].stop && (off >= 0 || (without_recording && is_up_again())))
+        if (targets[i].stop && (stopped >= 0 || (is_off(targets[i].area) && is_up_again())))
             clear_memory(targets[i].area);
     }
 }
@@ -326,11 +389,10 @@ static void leave(disk_t* disk) {
             syslog(LOG_WARNING, "%s: still used by %d process(es), released anyway", disk->id, n);
             break;
         }
-        if (passed > RESTART_MS && holds && !without_recording) {
+        if (passed > RESTART_MS && holds && !is_off(disk->id)) {
             syslog(LOG_WARNING, "%s: MediaMTX does not let go of it", disk->id);
-            follow(disk->id); /* recording begins again when it is back, also when it is not recorded to */
-            restart_without_recording();
-        } else if (passed > KILL_MS && restarted_pid > 0 && mediamtx == restarted_pid) {
+            restart_without_recording(disk->id);
+        } else if (passed > KILL_MS && restarting && mediamtx > 0 && mediamtx == restarted_pid) {
             kill(mediamtx, SIGKILL);
         } else if (passed > HELPER_MS) {
             for (int i = 0; i < n && i < HOLDERS_MAX; i++)
@@ -489,6 +551,7 @@ static gboolean on_tick(gpointer user_data) {
 
 static void* run(void* arg) {
     (void)arg;
+    take_over();
     g_timeout_add(TICK_MS, on_tick, NULL);
     g_timeout_add_seconds(RESCAN_S, on_rescan, NULL);
     on_tick(NULL);

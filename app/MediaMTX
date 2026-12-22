@@ -21,17 +21,22 @@ fi
 
 # Start the configuration web backend (FastCGI), reachable at
 # /local/MediaMTX/config.cgi via the device web server. It also stops recording
-# while the disk is away, so it is started again if it ever ends; MediaMTX then
-# reads its settings again, as recording may have been off.
-rm -f "$APPDIR/mediamtx.norecord"
+# while the disk is away, so it is started again if it ever ends; the files tell
+# it what it had turned off. MediaMTX goes on meanwhile.
+rm -f "$APPDIR/mediamtx.norecord" "$APPDIR/mediamtx.paused"
 if [ -x "$APPDIR/config.cgi" ]; then
-	(while true; do
-		"$APPDIR/config.cgi"
-		echo 'The web backend ended, starting it again'
-		sleep 2
-		rm -f "$APPDIR/mediamtx.norecord"
-		kill "$(cat "$APPDIR/mediamtx.pid")" 2>/dev/null
-	done) &
+	(
+		WAIT=2
+		while kill -0 $$ 2>/dev/null; do # as long as this script runs
+			BEGAN=$(date +%s)
+			"$APPDIR/config.cgi"
+			[ $(($(date +%s) - BEGAN)) -ge 60 ] && WAIT=2
+			echo "The web backend ended, starting it again in ${WAIT}s"
+			sleep "$WAIT"
+			WAIT=$((WAIT * 2))
+			[ "$WAIT" -gt 60 ] && WAIT=60
+		done
+	) &
 fi
 
 echo 'Service Started'
