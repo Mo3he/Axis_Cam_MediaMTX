@@ -301,6 +301,23 @@ int camera_url(const camera_t* cam, char* out, size_t outsz) {
     return n > 0 && (size_t)n < outsz ? 0 : -1;
 }
 
+static void upper_name(const char* name, char* out) {
+    for (; *name; name++)
+        *out++ = (char)toupper((unsigned char)*name);
+    *out = '\0';
+}
+
+/* base: empty when mediamtx.yml has recordPath. days: -1 for what mediamtx.yml says. */
+static void print_record_env(FILE* out, const char* upper, const char* base, int record, int days) {
+    if (*base)
+        fprintf(out, "MTX_PATHS_%s_RECORDPATH=%s/%%path/%%Y-%%m-%%d_%%H-%%M-%%S-%%f_%%z\n", upper, base);
+    fprintf(out, "MTX_PATHS_%s_RECORD=%s\n", upper, record ? "yes" : "no");
+    if (!record)
+        fprintf(out, "MTX_PATHS_%s_RECORDDELETEAFTER=0s\n", upper);
+    else if (days >= 0)
+        fprintf(out, "MTX_PATHS_%s_RECORDDELETEAFTER=%dh\n", upper, days * 24);
+}
+
 void cameras_print_env(FILE* out, const camera_t* cams, int count, const storage_t* storage, int yaml_path) {
     char base[256] = "";
     if (storage)
@@ -309,27 +326,118 @@ void cameras_print_env(FILE* out, const camera_t* cams, int count, const storage
         char url[2048], upper[CAMERA_NAME_MAX + 1];
         if (camera_url(&cams[i], url, sizeof(url)) != 0)
             continue;
-        size_t n = 0;
-        for (; cams[i].name[n]; n++)
-            upper[n] = (char)toupper((unsigned char)cams[i].name[n]);
-        upper[n] = '\0';
+        upper_name(cams[i].name, upper);
         /* UDP loses packets from the device's own sensor (see README). */
         fprintf(out, "MTX_PATHS_%s_SOURCE=%s\nMTX_PATHS_%s_RTSPTRANSPORT=tcp\n", upper, url, upper);
-        /* Without Record, the folder is still given: what was recorded before
-         * could not be played otherwise. It is kept until someone deletes it. */
-        if (!yaml_path && *base)
-            fprintf(out, "MTX_PATHS_%s_RECORDPATH=%s/%%path/%%Y-%%m-%%d_%%H-%%M-%%S-%%f_%%z\n", upper, base);
-        if (!cams[i].record) {
-            if (storage)
-                fprintf(out, "MTX_PATHS_%s_RECORDDELETEAFTER=0s\n", upper);
+        /* Without Record the folder is still given, and nothing is deleted: what
+         * was recorded before stays, and can be played. Both are always written,
+         * or pathDefaults would record, or delete it after a day. */
+        int recorded = cams[i].record && (yaml_path || *base);
+        print_record_env(out, upper, yaml_path ? "" : base, recorded, storage ? storage->days : -1);
+    }
+}
+
+void cameras_print_removed(FILE* out, char (*names)[CAMERA_NAME_MAX + 1], int count, const storage_t* storage, int yaml_path) {
+    char base[256] = "";
+    if (storage && !yaml_path)
+        storage_base(storage, base, sizeof(base));
+    for (int i = 0; i < count; i++) {
+        char upper[CAMERA_NAME_MAX + 1];
+        upper_name(names[i], upper);
+        fprintf(out, "MTX_PATHS_%s_SOURCE=publisher\n", upper);
+        print_record_env(out, upper, base, 0, 0);
+    }
+}
+
+int names_load(const char* path, char (*names)[CAMERA_NAME_MAX + 1], int max) {
+    char  line[256];
+    int   count = 0;
+    FILE* f     = fopen(path, "r");
+    if (!f)
+        return errno == ENOENT ? 0 : -1;
+    while (count < max && fgets(line, sizeof(line), f)) {
+        line[strcspn(line, "\r\n")] = '\0';
+        if (valid_name(line))
+            strcpy(names[count++], line);
+    }
+    int bad = ferror(f);
+    fclose(f);
+    return bad ? -1 : count;
+}
+
+int names_save(const char* path, char (*names)[CAMERA_NAME_MAX + 1], int count) {
+    char  tmp[512];
+    FILE* f = open_new(path, tmp, sizeof(tmp));
+    if (!f)
+        return -1;
+    for (int i = 0; i < count; i++)
+        fprintf(f, "%s\n", names[i]);
+    return replace_file(f, tmp, path);
+}
+
+/* The value behind "key:", without its comment and quotes. 0 when p is another key. */
+static int value_of(const char* p, const char* key, char* out, size_t outsz) {
+    size_t n = strlen(key);
+    if (strncmp(p, key, n) != 0 || p[n] != ':' || !(p[n + 1] == '\0' || isspace((unsigned char)p[n + 1])))
+        return 0;
+    p += n + 1;
+    p += strspn(p, " \t");
+    char        quote = *p == '"' || *p == '\'' ? *p++ : '\0';
+    const char* end   = p;
+    while (*end && *end != '\r' && *end != '\n' && *end != quote &&
+           !(!quote && *end == '#' && isspace((unsigned char)end[-1])))
+        end++;
+    while (!quote && end > p && isspace((unsigned char)end[-1]))
+        end--;
+    n = (size_t)(end - p) < outsz ? (size_t)(end - p) : outsz - 1;
+    memcpy(out, p, n);
+    out[n] = '\0';
+    return 1;
+}
+
+int yaml_setting(const char* yaml_file, const char* path, const char* key, char* out, size_t outsz) {
+    FILE* f = fopen(yaml_file, "r");
+    out[0]  = '\0';
+    if (!f)
+        return 0;
+    char   line[1024];
+    int    found = 0, in_section = 0, in_path = 0;
+    size_t names = 0, inner = 0;
+    while (!found && fgets(line, sizeof(line), f)) {
+        size_t n = strspn(line, " ");
+        char*  p = line + n;
+        if (*p == '#' || *p == '\r' || *p == '\n' || *p == '\0')
+            continue;
+        if (n == 0) {
+            in_section = path && strncmp(p, *path ? "paths:" : "pathDefaults:", *path ? 6 : 13) == 0;
+            in_path    = in_section && !*path;
+            names = inner = 0;
+            if (!path)
+                found = value_of(p, key, out, outsz);
             continue;
         }
-        if (!yaml_path && !*base)
+        if (!in_section)
             continue;
-        fprintf(out, "MTX_PATHS_%s_RECORD=yes\n", upper);
-        if (storage)
-            fprintf(out, "MTX_PATHS_%s_RECORDDELETEAFTER=%dh\n", upper, storage->days * 24);
+        if (*path) {
+            if (!names)
+                names = n;
+            if (n <= names) {
+                char  quote = *p == '"' || *p == '\'' ? *p++ : '\0';
+                char* end   = strchr(p, quote ? quote : ':');
+                in_path     = end && (size_t)(end - p) == strlen(path) && strncmp(p, path, strlen(path)) == 0;
+                inner       = 0;
+                continue;
+            }
+        }
+        if (!in_path)
+            continue;
+        if (!inner)
+            inner = n;
+        if (n == inner)
+            found = value_of(p, key, out, outsz);
     }
+    fclose(f);
+    return found;
 }
 
 int yaml_paths(const char* yaml_file, void (*each)(const char* name, void* arg), void* arg) {

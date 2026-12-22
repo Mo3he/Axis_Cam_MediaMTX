@@ -23,6 +23,7 @@ trap 'rm -rf "$out"' EXIT
 ruby tests/test_defaults.rb
 node tests/test_logins.js
 node tests/test_yml.js
+node tests/test_kept.js
 for tz in Europe/Stockholm America/New_York Asia/Kolkata UTC; do
 	TZ=$tz node tests/test_footage.js
 done

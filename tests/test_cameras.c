@@ -97,7 +97,9 @@ static int test_file(void) {
     cameras_print_env(m, b, 2, NULL, 0);
     fclose(m);
     CHECK(!strcmp(env, "MTX_PATHS_A_SOURCE=rtsp://u:p@h/axis-media/media.amp?audio=1\nMTX_PATHS_A_RTSPTRANSPORT=tcp\n"
-                       "MTX_PATHS_E_SOURCE=rtsp://h/axis-media/media.amp?audio=0\nMTX_PATHS_E_RTSPTRANSPORT=tcp\n"));
+                       "MTX_PATHS_A_RECORD=no\nMTX_PATHS_A_RECORDDELETEAFTER=0s\n"
+                       "MTX_PATHS_E_SOURCE=rtsp://h/axis-media/media.amp?audio=0\nMTX_PATHS_E_RTSPTRANSPORT=tcp\n"
+                       "MTX_PATHS_E_RECORD=no\nMTX_PATHS_E_RECORDDELETEAFTER=0s\n"));
 
     f = fopen(path, "w");
     CHECK(f != NULL);
@@ -149,15 +151,65 @@ static int test_storage(void) {
     CHECK(!form(&c, NULL, "a", "h", "", "", "", "", ""));
     /* Record off: its older footage can still be found, and is not deleted. */
     CHECK(strstr(env_of(&c, &s, 0), "RECORDPATH=/var/spool/storage/areas/SD_DISK/root/MediaMTX/recordings/%path/"));
-    CHECK(strstr(env_of(&c, &s, 0), "RECORDDELETEAFTER=0s\n") && !strstr(env_of(&c, &s, 0), "RECORD="));
-    CHECK(!strstr(env_of(&c, &s, 1), "RECORDPATH") && !strstr(env_of(&c, NULL, 0), "RECORD"));
+    for (int yaml = 0; yaml < 2; yaml++) /* whatever pathDefaults says, with or without a disk chosen */
+        for (int disk = 0; disk < 2; disk++)
+            CHECK(strstr(env_of(&c, disk ? &s : NULL, yaml), "MTX_PATHS_A_RECORD=no\nMTX_PATHS_A_RECORDDELETEAFTER=0s\n"));
+    CHECK(!strstr(env_of(&c, &s, 1), "RECORDPATH") && !strstr(env_of(&c, NULL, 0), "RECORDPATH"));
     c.record = 1;
     CHECK(strstr(env_of(&c, &s, 0), "MTX_PATHS_A_RECORDPATH=/var/spool/storage/areas/SD_DISK/root/"
                                     "MediaMTX/recordings/%path/%Y-%m-%d_%H-%M-%S-%f_%z\nMTX_PATHS_A_RECORD=yes\nMTX_PATHS_A_RECORDDELETEAFTER=168h\n"));
-    CHECK(!strstr(env_of(&c, NULL, 0), "RECORD")); /* no disk: not recorded */
+    CHECK(strstr(env_of(&c, NULL, 0), "RECORD=no")); /* no disk: not recorded */
     CHECK(strstr(env_of(&c, NULL, 1), "RECORD=yes") && !strstr(env_of(&c, NULL, 1), "RECORDPATH"));
     CHECK(!strstr(env_of(&c, NULL, 1), "DELETEAFTER"));
     CHECK(strstr(env_of(&c, &s, 1), "DELETEAFTER=168h") && !strstr(env_of(&c, &s, 1), "RECORDPATH"));
+
+    char  names[2][CAMERA_NAME_MAX + 1] = {"front", "barn2"}, *text = NULL;
+    size_t len = 0;
+    FILE*  m   = open_memstream(&text, &len);
+    cameras_print_removed(m, names, 2, &s, 0);
+    fclose(m);
+    CHECK(strstr(text, "MTX_PATHS_FRONT_SOURCE=publisher\nMTX_PATHS_FRONT_RECORDPATH=/var/spool/storage/areas/SD_DISK/root/"));
+    CHECK(strstr(text, "MTX_PATHS_BARN2_RECORD=no\nMTX_PATHS_BARN2_RECORDDELETEAFTER=0s\n"));
+    free(text);
+    return 0;
+}
+
+static int test_names(void) {
+    char dir[] = "/tmp/mtx-names-XXXXXX", path[64], names[3][CAMERA_NAME_MAX + 1] = {"front", "barn2"};
+    CHECK(mkdtemp(dir) != NULL);
+    snprintf(path, sizeof(path), "%s/n.tsv", dir);
+    CHECK(names_load(path, names, 3) == 0);
+    CHECK(names_save(path, names, 2) == 0 && names_load(path, names, 3) == 2 && !strcmp(names[1], "barn2"));
+    FILE* f = fopen(path, "w");
+    fputs("ok1\n../x\nALL\nMTX=1\n", f);
+    fclose(f);
+    CHECK(names_load(path, names, 3) == 1 && !strcmp(names[0], "ok1"));
+    unlink(path);
+    rmdir(dir);
+    return 0;
+}
+
+static int test_yaml_setting(void) {
+    char dir[] = "/tmp/mtx-yaml-XXXXXX", path[64], v[64];
+    CHECK(mkdtemp(dir) != NULL);
+    snprintf(path, sizeof(path), "%s/m.yml", dir);
+    FILE* f = fopen(path, "w");
+    fputs("logLevel: info # x\n#recordPath: /no\npathDefaults:\n  # recordPath: /no\n  record: 'yes'\n  recordPath: \"/d/%path/#1\" # c\n"
+          "  sub:\n    source: no\npaths:\n  front:\n    recordPath: /own/%path\n    source: rtsp://h/#x\n"
+          "  \"~^a:b$\":\n    record: no\n  back:\n",
+          f);
+    fclose(f);
+    CHECK(yaml_setting(path, NULL, "logLevel", v, sizeof(v)) && !strcmp(v, "info"));
+    CHECK(!yaml_setting(path, NULL, "recordPath", v, sizeof(v)) && !*v);
+    CHECK(yaml_setting(path, "", "recordPath", v, sizeof(v)) && !strcmp(v, "/d/%path/#1"));
+    CHECK(yaml_setting(path, "", "record", v, sizeof(v)) && !strcmp(v, "yes"));
+    CHECK(!yaml_setting(path, "", "source", v, sizeof(v)));
+    CHECK(yaml_setting(path, "front", "recordPath", v, sizeof(v)) && !strcmp(v, "/own/%path"));
+    CHECK(yaml_setting(path, "front", "source", v, sizeof(v)) && !strcmp(v, "rtsp://h/#x"));
+    CHECK(yaml_setting(path, "~^a:b$", "record", v, sizeof(v)) && !strcmp(v, "no"));
+    CHECK(!yaml_setting(path, "back", "recordPath", v, sizeof(v)) && !yaml_setting(path, "fro", "recordPath", v, sizeof(v)));
+    unlink(path);
+    rmdir(dir);
     return 0;
 }
 
@@ -181,7 +233,7 @@ int main(int argc, char** argv) {
         cameras_print_env(stdout, c, 3, NULL, 0);
         return 0;
     }
-    if (test_form() || test_file() || test_storage() || test_decode())
+    if (test_form() || test_file() || test_storage() || test_decode() || test_names() || test_yaml_setting())
         return 1;
     printf("cameras.c: all %d checks passed\n", tests_run);
     return 0;

@@ -6,6 +6,7 @@
  *   ./tests/test_mp4
  */
 
+#define APPDIR "/tmp/mtx-test-app" /* made and removed by test_folders() */
 #define main mediamtx_config_main
 #include "../app/config.c"
 #undef main
@@ -479,10 +480,72 @@ static int test_days(void) {
     CHECK(list.items[0][0] == 1797768000LL / RANGE_UNIT && list.items[0][1] == list.items[0][0] + 2);
     CHECK(list.items[1][1] == list.items[1][0] + 1);
     free(list.items);
-    CHECK(strcmp(storage_state(""), "none") == 0);
-    CHECK(strcmp(storage_state(STORAGE_AREAS_DIR "/NO_DISK/root/x"), "missing") == 0);
+    char folder[64];
+    CHECK(strcmp(storage_state("", folder, sizeof(folder)), "none") == 0);
+    CHECK(strcmp(storage_state(STORAGE_AREAS_DIR "/NO_DISK/root/x", folder, sizeof(folder)), "missing") == 0);
     unsetenv("TZ");
     tzset();
+    return 0;
+}
+
+static void put_file(const char* path, const char* text) {
+    FILE* f = fopen(path, "w");
+    assert(f);
+    fputs(text, f);
+    fclose(f);
+}
+
+/* Which folder counts, and what is said about it. */
+static int test_folders(void) {
+    char base[PATH_MAX], folder[64];
+    CHECK(system("chmod -R u+w " APPDIR " 2>/dev/null; rm -rf " APPDIR) == 0); /* of a run that was stopped */
+    CHECK(mkdir(APPDIR, 0700) == 0 && mkdir(LOCALDATA, 0700) == 0);
+
+    /* The recordPath of one path is not that of the cameras. */
+    put_file(CONF_FILE, "pathDefaults:\n  record: no\npaths:\n  own:\n    recordPath: " APPDIR "/own/%path/%Y\n");
+    get_camera_base(base, sizeof(base));
+    CHECK(!base[0]);
+    get_record_base(base, sizeof(base));
+    CHECK(strcmp(base, APPDIR "/own") == 0);
+    put_file(CONF_FILE, "paths:\n  own:\n    recordPath: /other/%path\npathDefaults:\n  recordPath: '" APPDIR "/rec/%path/%Y'\n");
+    get_camera_base(base, sizeof(base));
+    CHECK(strcmp(base, APPDIR "/rec") == 0);
+    put_file(CONF_FILE, "recordPath: /old/%path\npathDefaults:\n  recordPath: /new/%path\n");
+    get_camera_base(base, sizeof(base));
+    CHECK(strcmp(base, "/old") == 0);
+
+    /* A folder that is not made yet is no missing card. */
+    const char* rec = APPDIR "/rec";
+    put_file(CONF_FILE, "pathDefaults:\n  recordPath: " APPDIR "/rec/%path/%Y\npaths:\n  front:\n");
+    CHECK(strcmp(storage_state(APPDIR "/rec/deeper", folder, sizeof(folder)), "missing") != 0);
+    if (geteuid() != 0 && strcmp(storage_state(rec, folder, sizeof(folder)), "ok") == 0) {
+        CHECK(mkdir(rec, 0700) == 0 && mkdir(APPDIR "/rec/stale", 0500) == 0);
+        CHECK(strcmp(storage_state(rec, folder, sizeof(folder)), "ok") == 0); /* nothing records there */
+        CHECK(mkdir(APPDIR "/rec/front", 0500) == 0);
+        CHECK(strcmp(storage_state(rec, folder, sizeof(folder)), "unwritable") == 0 && strcmp(folder, "front") == 0);
+        rmdir(APPDIR "/rec/front");
+        put_file(CONF_FILE, "pathDefaults:\n  record: yes\n  recordPath: " APPDIR "/rec/%path/%Y\n");
+        CHECK(strcmp(storage_state(rec, folder, sizeof(folder)), "unwritable") == 0 && strcmp(folder, "stale") == 0);
+    } else {
+        mkdir(rec, 0700);
+    }
+
+    /* A removed camera is remembered as long as it has recordings. */
+    char names[4][CAMERA_NAME_MAX + 1];
+    CHECK(mkdir(APPDIR "/rec/gone", 0700) == 0 && mkdir(APPDIR "/rec/none", 0700) == 0);
+    put_file(APPDIR "/rec/gone/2026-12-20_12-00-00-000000_Z.mp4", "x");
+    CHECK(may_have_recordings(rec, "gone") && !may_have_recordings(rec, "none") && !may_have_recordings(rec, "never"));
+    CHECK(may_have_recordings(STORAGE_AREAS_DIR "/NO_DISK/root/x", "never")); /* no card to look at */
+    CHECK(!change_removed("gone", 1) && !change_removed("none", 1) && !change_removed("gone", 1));
+    CHECK(names_load(REMOVED_FILE, names, 4) == 2 && strcmp(names[1], "gone") == 0);
+    CHECK(!change_removed("none", 0) && names_load(REMOVED_FILE, names, 4) == 1);
+    for (int i = 0; i < REMOVED_MAX + 5; i++) { /* a full list drops those without recordings */
+        char many[16];
+        snprintf(many, sizeof(many), "cam%d", i);
+        CHECK(!change_removed(many, 1));
+    }
+    CHECK(names_load(REMOVED_FILE, names, 4) == 4 && strcmp(names[0], "gone") == 0);
+    CHECK(system("chmod -R u+w " APPDIR "; rm -rf " APPDIR) == 0);
     return 0;
 }
 
@@ -608,6 +671,7 @@ int main(void) {
     if (test_is_recording_name()) return 1;
     if (test_get_record_base_unset()) return 1;
     if (test_days()) return 1;
+    if (test_folders()) return 1;
     if (test_looks_like_config()) return 1;
     if (test_validate_config())  return 1;
     if (test_path_ready())       return 1;

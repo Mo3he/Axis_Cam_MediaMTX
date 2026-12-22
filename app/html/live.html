@@ -143,8 +143,8 @@
       rows.innerHTML = '';
       try {
         // No source URLs in the answer, so no logins either.
-        const res = await fetch('view.cgi?action=live', { cache: 'no-store' });
-        if (!res.ok) throw new Error('HTTP ' + res.status);
+        const res = await fetch((VIEWER ? 'view.cgi' : 'config.cgi') + '?action=live', { cache: 'no-store' });
+        if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || 'HTTP ' + res.status);
         const cfg = await res.json();
         renderPaths(cfg);
         setStatus(cfg.paths.length + ' path' + (cfg.paths.length === 1 ? '' : 's'), 'ok');

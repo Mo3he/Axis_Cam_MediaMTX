@@ -1,7 +1,7 @@
 /* The Recordings page. Which days have footage comes from the files (action=days),
  * the parts of a day from MediaMTX's playback server (action=timeline), and so does
  * the video, for any start and length (action=clip). Viewer accounts use only
- * view.cgi; the list of files, with delete, is for administrators. */
+ * view.cgi, administrators config.cgi; the list of files, with delete, is for administrators. */
 (function () {
   'use strict';
 
@@ -23,6 +23,8 @@
   let loads = 0;         // so an answer that comes too late is dropped
   const codecs = new Map(); // start of a part -> what codecOf found
 
+  const API = VIEWER ? 'view.cgi' : 'config.cgi';
+
   const make = (tag, props, ...children) => {
     const el = Object.assign(document.createElement(tag), props);
     el.append(...children);
@@ -32,11 +34,11 @@
   const iso = (ms) => new Date(ms).toISOString();
   const niceDay = (ms) => new Date(ms).toLocaleDateString(undefined, { weekday: 'short', year: 'numeric', month: 'short', day: 'numeric' });
 
-  const clipUrl = (from, to, format) => 'view.cgi?action=clip&path=' + encodeURIComponent(stream) +
+  const clipUrl = (from, to, format) => API + '?action=clip&path=' + encodeURIComponent(stream) +
     '&start=' + encodeURIComponent(iso(from)) + '&duration=' + ((to - from) / 1000).toFixed(3) + '&format=' + format;
 
   function save(from, to) {
-    const a = make('a', { href: clipUrl(from, to, 'mp4') + '&download=1' });
+    const a = make('a', { href: clipUrl(from, to, 'mp4') + '&download=1', download: '' });
     document.body.append(a);
     a.click();
     a.remove();
@@ -57,7 +59,8 @@
     none: ['No disk has been chosen for recordings.', CAMERAS_PAGE],
     missing: ['The SD card or disk for the recordings is not there. It may have been taken out, or it is not ready yet.', CAMERAS_PAGE],
     full: ['The disk for the recordings is full, or nearly. New video may not be recorded.', CAMERAS_PAGE],
-    unwritable: ['The app cannot write to the recordings folder, so nothing new is recorded.']
+    unwritable: ['The app cannot write to the recordings folder, so nothing new is recorded.'],
+    folder: ['The app cannot write to the folder of this stream, so it is not recorded: ']
   };
 
   // Black cover over the video, with a reason; null takes it away.
@@ -73,11 +76,12 @@
   const getJson = (url) => fetch(url, { cache: 'no-store' }).then(async (res) => {
     const body = await res.json().catch(() => null);
     if (body === null) throw new Error('HTTP ' + res.status);
+    if (res.status === 403) throw new Error(body.error);
     return body;
   });
 
   async function loadStreams() {
-    const names = await getJson('view.cgi?action=streams');
+    const names = await getJson(API + '?action=streams');
     names.sort();
     const wanted = stream || new URLSearchParams(location.search).get('path');
     $('stream').textContent = '';
@@ -87,9 +91,10 @@
   }
 
   async function loadDays() {
-    const found = await getJson('view.cgi?action=days' + (stream ? '&path=' + encodeURIComponent(stream) : ''));
+    const found = await getJson(API + '?action=days' + (stream ? '&path=' + encodeURIComponent(stream) : ''));
     if (!found.ok) throw new Error(found.error);
-    note('storage', ...(STORAGE_NOTES[found.storage] || ['']));
+    if (found.folder) note('storage', STORAGE_NOTES.folder[0] + found.folder);
+    else note('storage', ...(STORAGE_NOTES[found.storage] || ['']));
     days = Footage.daysOf(found.ranges, found.unit);
   }
 
@@ -112,7 +117,7 @@
     }
     let list, error = '';
     try {
-      list = await getJson('view.cgi?action=timeline&path=' + encodeURIComponent(stream) +
+      list = await getJson(API + '?action=timeline&path=' + encodeURIComponent(stream) +
         '&start=' + encodeURIComponent(iso(from)) + '&end=' + encodeURIComponent(iso(to)));
     } catch (e) {
       error = e.message;
@@ -400,7 +405,14 @@
   async function explain(part, failed) {
     const mine = playing;
     if (!codecs.has(part.start)) {
-      const codec = await firstBytes(clipUrl(part.start, Math.min(part.end, part.start + 1000), 'fmp4')).then(Footage.codecOf).catch(() => null);
+      const codec = await firstBytes(clipUrl(part.start, Math.min(part.end, part.start + 1000), 'fmp4')).then(Footage.codecOf).catch((e) => e);
+      if (playing !== mine) return;
+      if (codec instanceof Error) {
+        if (!failed) return;
+        stop();
+        cover(codec.message, null);
+        return;
+      }
       codecs.set(part.start, codec);
     }
     if (playing !== mine) return;
@@ -416,7 +428,10 @@
 
   async function firstBytes(url) {
     const stopper = new AbortController();
-    const reader = (await fetch(url, { cache: 'no-store', signal: stopper.signal })).body.getReader();
+    const res = await fetch(url, { cache: 'no-store', signal: stopper.signal });
+    if (res.status === 503) throw new Error('Too many recordings are being watched or saved at the same time. Try again in a moment.');
+    if (!res.ok) throw new Error('This part cannot be played. It may just have been deleted, or the file is damaged.');
+    const reader = res.body.getReader();
     const bytes = [];
     while (bytes.length < 65536) {
       const { done, value } = await reader.read();

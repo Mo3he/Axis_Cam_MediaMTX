@@ -84,6 +84,18 @@ void storage_base(const storage_t* storage, char* out, size_t outsz);
  * camera without either is not recorded: MediaMTX's own default is no disk. */
 void cameras_print_env(FILE* out, const camera_t* cams, int count, const storage_t* storage, int yaml_path);
 
+/* The same for cameras that were removed: MediaMTX gets a path for each, so that
+ * their recordings can be played and all_others does not delete them. */
+void cameras_print_removed(FILE* out, char (*names)[CAMERA_NAME_MAX + 1], int count, const storage_t* storage, int yaml_path);
+
+/* A list of names, one on each line. As cameras_load() and cameras_save(). */
+int names_load(const char* path, char (*names)[CAMERA_NAME_MAX + 1], int max);
+int names_save(const char* path, char (*names)[CAMERA_NAME_MAX + 1], int count);
+
+/* One value of the file: of the server (path is NULL), of pathDefaults (path is
+ * "") or of a path. Returns 0, and an empty out, when it is not set there. */
+int yaml_setting(const char* yaml_file, const char* path, const char* key, char* out, size_t outsz);
+
 /* Calls each() with the name of every path under "paths:", never with a setting
  * of one. Returns how many, or -1 when the file cannot be read. */
 int yaml_paths(const char* yaml_file, void (*each)(const char* name, void* arg), void* arg);

@@ -47,8 +47,8 @@ router" that routes media streams from one end to the other.
   Their passwords are kept apart from the configuration and never shown again.
 - **All settings page:** every MediaMTX setting with its help text, default and
   a field of the right kind, so `mediamtx.yml` does not have to be edited by hand.
-- **View-only access:** viewer accounts get the live list, the recordings
-  timeline and clip export, without the configuration.
+- **View-only access:** if you turn it on, viewer accounts get the live list, the
+  recordings timeline and clip export, without the configuration.
 - **Live view page:** lists the stream paths in your configuration with
   one-click links to MediaMTX's built-in HLS and WebRTC players and copyable
   RTSP URLs.
@@ -168,11 +168,16 @@ It then shows which of them deliver video.
   password again.
 - **Record** saves a camera's video to the disk chosen under **Recording
   storage** on the same page, for the number of days set there. The choice
-  applies to every camera with Record on. Without Record, a camera follows
-  `record` under `pathDefaults`, which is off unless you change it.
-- Turning Record off keeps what a camera has recorded: it can still be played,
-  and is not deleted after the number of days anymore. Delete it on the
-  Recordings page when you no longer need it.
+  applies to every camera with Record on. A camera without Record is never
+  recorded, whatever `record` under `pathDefaults` says.
+- Turning Record off, or removing the camera, keeps what it has recorded: it can
+  still be played, and is not deleted after the number of days anymore. Delete it
+  on the Recordings page when you no longer need it. This does not go for a path
+  you remove from `mediamtx.yml`: its recordings are deleted after
+  `recordDeleteAfter` under `pathDefaults`, one day unless you change it.
+- Choosing another disk leaves what is on the first one there. The Recordings page
+  shows only the disk that is chosen, and recordings on the other are not deleted
+  by age. Choose it again to see them.
 - Other settings under `pathDefaults` apply to these cameras too.
 - Cameras already written in `mediamtx.yml` go on working and are changed there.
   If both have a path of the same name, the address from the Cameras page is
@@ -290,7 +295,9 @@ tab; make sure those ports are reachable from your browser.
 
 ### View-only access
 
-Accounts with viewer rights on the device can open
+This is off until an administrator turns it on, under **Viewer accounts** on the
+Cameras page. It then goes for every account with viewer rights on the device, and
+for the recordings of every camera. These accounts can open
 `https://<device ip>/local/MediaMTX/view.html`. It has the Live page and the
 recordings timeline, with playback and MP4 export by time. The configuration,
 the Cameras page, the list of recorded files and deleting stay with
@@ -364,9 +371,11 @@ playback: yes
 playbackAddress: 127.0.0.1:9996
 ```
 
-It finds recordings through the configuration of their camera. Those of a camera
-that was removed from the Cameras page, or recorded with an earlier `recordPath`,
-are still under **Recorded files**, but not on the timeline.
+It finds recordings through the configuration of their camera or path. Those of a
+path removed from `mediamtx.yml`, or with file names from an earlier `recordPath`
+in the same folder, are under **Recorded files** but may not be on the timeline.
+Recordings in another folder or on another disk are not on the page at all. Up to
+five recordings can be watched or saved at the same time.
 
 ### Recorded files
 

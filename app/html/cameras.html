@@ -80,8 +80,9 @@
   }
   #pending.open { display: block; }
   #pending button { margin-left: 8px; }
-  #storage { padding: 14px; border-bottom: 1px solid rgba(128,128,128,.35); }
-  #storage h2 { font-size: 14px; margin: 0 0 10px; }
+  #storage, #viewers { padding: 14px; border-bottom: 1px solid rgba(128,128,128,.35); }
+  #viewers label { font-size: 13px; }
+  #storage h2, #viewers h2 { font-size: 14px; margin: 0 0 10px; }
   #form { display: none; padding: 14px; border-bottom: 1px solid rgba(128,128,128,.35); }
   #form.open { display: block; }
   #form h2 { font-size: 14px; margin: 0 0 10px; }
@@ -199,6 +200,12 @@
         <span id="storageError" class="err" role="alert"></span>
       </div>
     </form>
+    <form id="viewers">
+      <h2>Viewer accounts</h2>
+      <label class="check"><input type="checkbox" id="viewersOn"> Accounts with viewer rights may open
+        <a href="view.html">view.html</a>: the live list, and watching and saving every recording</label>
+      <span id="viewersError" class="err" role="alert"></span>
+    </form>
     <div class="note">
       Passwords are kept in a file only this app can read, and are never shown again. Cameras written in
       <code>mediamtx.yml</code> are not listed here: change them on the Configuration page.
@@ -214,6 +221,7 @@
     const addButton = document.getElementById('add');
     const storage = document.getElementById('storage');
     const storageError = document.getElementById('storageError');
+    let savedArea = '';
     let storageEdited = false; // a refresh keeps what is being typed
     let editing = null; // the camera being changed, or null when adding
 
@@ -273,7 +281,10 @@
       }
       area.value = s.yamlPath ? '' : s.area;
       area.disabled = !!s.yamlPath;
-      storage.elements.days.value = s.saved ? s.days : 7;
+      // Until days are saved here, those of the configuration count.
+      storage.elements.days.value = s.saved ? s.days : s.yamlPath ? '' : 7;
+      storage.elements.days.placeholder = s.yamlPath ? 'As set in mediamtx.yml' : '';
+      savedArea = s.yamlPath ? '' : s.area;
       document.getElementById('areaHint').textContent = s.yamlPath
         ? 'recordPath in the configuration decides: ' + s.yamlPath
         : 'An SD card or the disk of a recorder.';
@@ -284,6 +295,7 @@
         const list = await fetch('config.cgi?action=cameras', { cache: 'no-store' }).then(answer);
         pending.classList.toggle('open', list.pending);
         showStorage(list.storage);
+        document.getElementById('viewersOn').checked = list.viewers;
         rows.textContent = '';
         for (const cam of list.cameras) {
           const tr = document.createElement('tr');
@@ -354,6 +366,9 @@
     storage.onsubmit = async (e) => {
       e.preventDefault();
       storageError.textContent = '';
+      const area = storage.elements.area.value;
+      if (savedArea && area !== savedArea && !confirm('Change the disk from ' + savedArea + ' to ' + area + '? What is recorded on ' + savedArea +
+        ' stays there, but the Recordings page does not show it and it is not deleted by age anymore, until you choose ' + savedArea + ' again.')) return;
       try {
         await post('storage-save', { area: storage.elements.area.value, days: storage.elements.days.value });
         storageEdited = false;
@@ -364,7 +379,7 @@
     };
 
     async function remove(cam) {
-      if (!confirm('Remove ' + cam.name + '? Its recordings are kept.')) return;
+      if (!confirm('Remove ' + cam.name + '? What it recorded stays on the Recordings page until you delete it there. It is no longer deleted by age.')) return;
       try {
         await post('camera-delete', { name: cam.name });
         if (editing && editing.name === cam.name) closeForm();
@@ -390,6 +405,17 @@
         setStatus('Restart failed: ' + err.message, 'err');
       } finally {
         b.disabled = false;
+      }
+    };
+
+    document.getElementById('viewersOn').onchange = async (e) => {
+      const error = document.getElementById('viewersError');
+      error.textContent = '';
+      try {
+        await post('viewers', { on: e.target.checked ? '1' : '0' });
+      } catch (err) {
+        e.target.checked = !e.target.checked;
+        error.textContent = err.message;
       }
     };
 

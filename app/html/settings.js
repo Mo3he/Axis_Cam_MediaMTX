@@ -22,8 +22,6 @@
   const FROM_CAMERA = ['source', 'rtspTransport', 'record', 'recordPath', 'recordDeleteAfter'];
   const STORAGE = ['recordPath', 'recordDeleteAfter'];
 
-  const DOTS = '\u2022'.repeat(8);
-  const KEPT = /__kept_\d+[apsd]__/g;
   const DURATION = /^(\d+d)?(\d+(\.\d+)?(ns|us|ms|s|m|h))*$/;
   const SIZE = /^\d+(\.\d+)?\s*([KMGT](i?B)?|B)$/i;
 
@@ -108,12 +106,7 @@
   // Each makes the element for a value and calls onChange with the new value, or
   // with an Error when what was typed does not fit.
 
-  const showKept = (s) => String(s).replace(KEPT, DOTS);
-  // The dots stand for the saved secrets, in their order.
-  function putKept(typed, before) {
-    const kept = String(before).match(KEPT) || [];
-    return typed.replaceAll(DOTS, () => kept.shift() || '');
-  }
+  const showKept = Kept.show;
 
   function selectField(options, value, onChange) {
     const el = make('select', { onchange: () => onChange(options[el.selectedIndex][0]) });
@@ -139,7 +132,7 @@
       const wrong = inEntry && typed === '' ? '' : number ? (el.validity.valid && typed !== '' ? '' : 'Type a ' + (setting.type === 'int' ? 'whole ' : '') + 'number' + (setting.min === 0 ? ', 0 or more.' : '.'))
         : setting.type === 'duration' && !(typed === '0' || (typed && DURATION.test(typed))) ? 'Type a time with its unit, such as 10s, 5m, 24h or 7d.'
           : setting.type === 'size' && !SIZE.test(typed) ? 'Type a size with its unit, such as 50M.' : '';
-      onChange(wrong ? new Error(wrong) : number && typed !== '' ? Number(typed) : putKept(typed, value));
+      onChange(wrong ? new Error(wrong) : number && typed !== '' ? Number(typed) : Kept.putBack(typed, value));
     };
     return el;
   }
@@ -162,8 +155,9 @@
     const number = setting.item === 'int' || setting.item === 'number';
     const el = make('textarea', { value: value.map(showKept).join('\n'), rows: Math.min(8, value.length + 1), placeholder: 'One on each line', spellcheck: false });
     el.oninput = () => {
-      const items = putKept(el.value, value.join('\n')).split('\n').map((s) => s.trim()).filter((s) => s);
-      if (number && items.some((s) => isNaN(s))) onChange(new Error('Type one number on each line.'));
+      const items = Kept.putBackLines(el.value.split('\n').map((s) => s.trim()).filter((s) => s), value.map(String));
+      if (items instanceof Error) onChange(items);
+      else if (number && items.some((s) => isNaN(s))) onChange(new Error('Type one number on each line.'));
       else onChange(number ? items.map(Number) : items);
     };
     return el;
@@ -478,9 +472,18 @@
       setStatus(e.message, 'err');
     }
   };
+  // Without a path of its own, MediaMTX goes by all_others and the path defaults.
+  function whatHappensToRecordings() {
+    const setting = sections.filter((s) => s.scope === 'path').flatMap((s) => s.settings).find((s) => s.name === 'recordDeleteAfter');
+    const at = [['paths', 'all_others'], ['pathDefaults']].map((p) => Yml.find(doc(), [...p, setting.name])).find((e) => e);
+    const after = at ? Yml.read(at.node, setting) : setting.default;
+    return /^0[a-z]*$/.test(String(after)) ? 'Its recordings are kept.'
+      : 'Its recordings are then deleted when they are older than ' + after + ' (recordDeleteAfter under the path defaults). Save them first if you need them.';
+  }
+
   $('removePath').onclick = () => {
     const camera = cameras.includes(pathName());
-    if (!confirm(camera ? 'Remove the extra settings of ' + pathName() + '? The camera itself stays on the Cameras page.' : 'Remove the path ' + pathName() + ' and its settings? Its recordings are kept.')) return;
+    if (!confirm(camera ? 'Remove the extra settings of ' + pathName() + '? The camera itself stays on the Cameras page.' : 'Remove the path ' + pathName() + ' and its settings? ' + whatHappensToRecordings())) return;
     try {
       current = Yml.remove(current, prefix(where));
       fillScopes();

@@ -15,9 +15,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
   have recordings, a timeline with the gaps, zoom, steps to the previous and next
   part, and clips by start and end time. It says why a recording cannot be played,
   such as H.265 in a browser without it, and offers the download.
-- Recordings of a camera whose Record is turned off can still be played. They are
-  kept until you delete them.
-- View-only access: accounts with viewer rights can open `view.html` for the
+- Recordings of a camera that is removed, or whose Record is turned off, can still
+  be played. They are kept until you delete them.
+- View-only access, off by default: an administrator can let accounts with viewer
+  rights open `view.html` (Cameras page, Viewer accounts) for the
   live list, the recordings timeline, playback and MP4 export. The
   configuration, the cameras, the list of files and deleting stay with
   administrators. The Live page no longer loads the configuration.
@@ -28,6 +29,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
   without setting `recordPath` in the configuration.
 - Two saves within a second both take effect. MediaMTX overlooked the second one
   until the next restart.
+- A configuration that is cut off while it is sent is no longer saved.
 - Saving checks the configuration with MediaMTX first. One it refuses is not
   saved, and the page shows the reason, instead of MediaMTX failing to start.
 - The editor points out user names and passwords in source URLs with characters
