@@ -7,6 +7,35 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ## Unreleased
 
+- The Live page shows the video of every camera, all at the same time, also over
+  HTTPS. It needs UDP port 8189 of the device. The links to the players stay.
+- New look for every page, closer to the camera's own web pages: a menu on the left,
+  and a light and a dark theme with a button to change it.
+- New All settings page: every setting of the bundled MediaMTX version, global,
+  for all paths and per path, with search, MediaMTX's own help text and defaults,
+  a mark on what was changed and a way back. Comments in `mediamtx.yml` are kept,
+  and saved passwords are not sent to the page.
+- The Recordings page is made for finding footage: a calendar with the days that
+  have recordings, a timeline with the gaps, zoom, steps to the previous and next
+  part, and clips by start and end time. It says why a recording cannot be played,
+  such as H.265 in a browser without it, and offers the download.
+- Recordings of a camera that is removed, or whose Record is turned off, can still
+  be played. They are kept until you delete them.
+- View-only access, off by default: an administrator can let accounts with viewer
+  rights open `view.html` (Cameras page, Viewer accounts) for the
+  live list, the recordings timeline, playback and MP4 export. The
+  configuration, the cameras, the list of files and deleting stay with
+  administrators. The Live page no longer loads the configuration.
+- New Cameras page: add, change and remove Axis cameras (address, login, codec,
+  frame rate, audio) without writing YAML. Passwords are kept in a file only the
+  app can read and are not shown again. `mediamtx.yml` is not changed.
+- The Cameras page can record a camera: choose a disk and how many days to keep,
+  without setting `recordPath` in the configuration.
+- Two saves within a second both take effect. MediaMTX overlooked the second one
+  until the next restart.
+- A configuration that is cut off while it is sent is no longer saved.
+- **Encode them** leaves a URL alone whose path has an `@`, and one that can be read
+  in two ways.
 - Saving checks the configuration with MediaMTX first. One it refuses is not
   saved, and the page shows the reason, instead of MediaMTX failing to start.
 - The editor points out user names and passwords in source URLs with characters

@@ -2,10 +2,11 @@
  * Host-side unit tests for the parsing helpers in app/config.c, which is
  * included directly (main() renamed) so its static functions are testable.
  *
- *   cc -Wall -Wextra -Werror -Itests/fcgi_stub tests/test_mp4.c -o tests/test_mp4
+ *   cc -Wall -Wextra -Werror -Itests/fcgi_stub tests/test_mp4.c app/cameras.c app/secrets.c -o tests/test_mp4
  *   ./tests/test_mp4
  */
 
+#define APPDIR "/tmp/mtx-test-app" /* made and removed by test_folders() */
 #define main mediamtx_config_main
 #include "../app/config.c"
 #undef main
@@ -457,6 +458,97 @@ static int test_is_recording_name(void) {
     return 0;
 }
 
+static int test_days(void) {
+    setenv("TZ", "Europe/Stockholm", 1);
+    tzset();
+    /* The zone in the name counts, else the clock of the device, summer or winter. */
+    CHECK(segment_start("2026-12-20_12-00-00-000000.mp4") == 1797764400LL);
+    CHECK(segment_start("2026-07-20_12-00-00-000000.mp4") == 1784541600LL);
+    CHECK(segment_start("2026-12-20_12-00-00-000000_+0530.mp4") == 1797748200LL);
+    CHECK(segment_start("2026-12-20_12-00-00-000000_-0500.mp4") == 1797786000LL);
+    CHECK(segment_start("2026-12-20_12-00-00-000000_Z.mp4") == 1797768000LL);
+    CHECK(segment_start("front-2026-12-20T12-00-00.mp4") == 1797764400LL);
+    CHECK(segment_start("clip.mp4") == -1);
+
+    struct ranges list = {0};
+    add_range(&list, "2026-12-20_12-10-00-000000_Z.mp4", 1797768000LL + 1000);
+    add_range(&list, "2026-12-20_12-00-00-000000_Z.mp4", 1797768000LL + 600);
+    add_range(&list, "clip.mp4", 1797768000LL + 86400);                         /* only its own time is known */
+    add_range(&list, "2020-01-01_00-00-00-000000_Z.mp4", 1797768000LL + 86400); /* copied later: not six years */
+    join_ranges(&list);
+    CHECK(list.count == 2);
+    CHECK(list.items[0][0] == 1797768000LL / RANGE_UNIT && list.items[0][1] == list.items[0][0] + 2);
+    CHECK(list.items[1][1] == list.items[1][0] + 1);
+    free(list.items);
+    char folder[64];
+    CHECK(strcmp(storage_state("", folder, sizeof(folder)), "none") == 0);
+    CHECK(strcmp(storage_state(STORAGE_AREAS_DIR "/NO_DISK/root/x", folder, sizeof(folder)), "missing") == 0);
+    unsetenv("TZ");
+    tzset();
+    return 0;
+}
+
+static void put_file(const char* path, const char* text) {
+    FILE* f = fopen(path, "w");
+    assert(f);
+    fputs(text, f);
+    fclose(f);
+}
+
+/* Which folder counts, and what is said about it. */
+static int test_folders(void) {
+    char base[PATH_MAX], folder[64];
+    CHECK(system("chmod -R u+w " APPDIR " 2>/dev/null; rm -rf " APPDIR) == 0); /* of a run that was stopped */
+    CHECK(mkdir(APPDIR, 0700) == 0 && mkdir(LOCALDATA, 0700) == 0);
+
+    /* The recordPath of one path is not that of the cameras. */
+    put_file(CONF_FILE, "pathDefaults:\n  record: no\npaths:\n  own:\n    recordPath: " APPDIR "/own/%path/%Y\n");
+    get_camera_base(base, sizeof(base));
+    CHECK(!base[0]);
+    get_record_base(base, sizeof(base));
+    CHECK(strcmp(base, APPDIR "/own") == 0);
+    put_file(CONF_FILE, "paths:\n  own:\n    recordPath: /other/%path\npathDefaults:\n  recordPath: '" APPDIR "/rec/%path/%Y'\n");
+    get_camera_base(base, sizeof(base));
+    CHECK(strcmp(base, APPDIR "/rec") == 0);
+    put_file(CONF_FILE, "recordPath: /old/%path\npathDefaults:\n  recordPath: /new/%path\n");
+    get_camera_base(base, sizeof(base));
+    CHECK(strcmp(base, "/old") == 0);
+
+    /* A folder that is not made yet is no missing card. */
+    const char* rec = APPDIR "/rec";
+    put_file(CONF_FILE, "pathDefaults:\n  recordPath: " APPDIR "/rec/%path/%Y\npaths:\n  front:\n");
+    CHECK(strcmp(storage_state(APPDIR "/rec/deeper", folder, sizeof(folder)), "missing") != 0);
+    if (geteuid() != 0 && strcmp(storage_state(rec, folder, sizeof(folder)), "ok") == 0) {
+        CHECK(mkdir(rec, 0700) == 0 && mkdir(APPDIR "/rec/stale", 0500) == 0);
+        CHECK(strcmp(storage_state(rec, folder, sizeof(folder)), "ok") == 0); /* nothing records there */
+        CHECK(mkdir(APPDIR "/rec/front", 0500) == 0);
+        CHECK(strcmp(storage_state(rec, folder, sizeof(folder)), "unwritable") == 0 && strcmp(folder, "front") == 0);
+        rmdir(APPDIR "/rec/front");
+        put_file(CONF_FILE, "pathDefaults:\n  record: yes\n  recordPath: " APPDIR "/rec/%path/%Y\n");
+        CHECK(strcmp(storage_state(rec, folder, sizeof(folder)), "unwritable") == 0 && strcmp(folder, "stale") == 0);
+    } else {
+        mkdir(rec, 0700);
+    }
+
+    /* A removed camera is remembered as long as it has recordings. */
+    char names[4][CAMERA_NAME_MAX + 1];
+    CHECK(mkdir(APPDIR "/rec/gone", 0700) == 0 && mkdir(APPDIR "/rec/none", 0700) == 0);
+    put_file(APPDIR "/rec/gone/2026-12-20_12-00-00-000000_Z.mp4", "x");
+    CHECK(may_have_recordings(rec, "gone") && !may_have_recordings(rec, "none") && !may_have_recordings(rec, "never"));
+    CHECK(may_have_recordings(STORAGE_AREAS_DIR "/NO_DISK/root/x", "never")); /* no card to look at */
+    CHECK(!change_removed("gone", 1) && !change_removed("none", 1) && !change_removed("gone", 1));
+    CHECK(names_load(REMOVED_FILE, names, 4) == 2 && strcmp(names[1], "gone") == 0);
+    CHECK(!change_removed("none", 0) && names_load(REMOVED_FILE, names, 4) == 1);
+    for (int i = 0; i < REMOVED_MAX + 5; i++) { /* a full list drops those without recordings */
+        char many[16];
+        snprintf(many, sizeof(many), "cam%d", i);
+        CHECK(!change_removed(many, 1));
+    }
+    CHECK(names_load(REMOVED_FILE, names, 4) == 4 && strcmp(names[0], "gone") == 0);
+    CHECK(system("chmod -R u+w " APPDIR "; rm -rf " APPDIR) == 0);
+    return 0;
+}
+
 static int test_get_record_base_unset(void) {
     /* CONF_FILE does not exist on the host, so this exercises the no-config case. */
     char base[PATH_MAX];
@@ -526,11 +618,48 @@ static int test_validate_config(void) {
     CHECK(check_with("#!/bin/sh\nkill -9 $$\n", 5000, msg, sizeof(msg)) == -1);
     long long t0 = now_ms();
     CHECK(check_with("#!/bin/sh\nexec sleep 10\n", 300, msg, sizeof(msg)) == -1);
+    /* Its output is closed, but it goes on. */
+    CHECK(check_with("#!/bin/sh\nexec sleep 10 >&- 2>&-\n", 300, msg, sizeof(msg)) == -1);
     CHECK(now_ms() - t0 < 5000);
     return 0;
 }
 
+static int test_path_ready(void) {
+    const char* list = "{\"items\":[{\"name\":\"cam10\",\"ready\":true},{\"name\":\"cam1\",\"ready\":false,\"tracks\":[]},"
+                       "{\"name\":\"last\",\"ready\":true}]}";
+    CHECK(path_ready(list, "cam10") && path_ready(list, "last"));
+    CHECK(!path_ready(list, "cam1") && !path_ready(list, "cam") && !path_ready(list, "none"));
+    return 0;
+}
+
+static int endpoint(const char* cgi, char* script, char* uri, char* info) {
+    char*        envp[] = {script, uri, info, NULL};
+    FCGX_Request r      = {0};
+    r.envp              = envp;
+    return is_endpoint(&r, cgi);
+}
+
+/* A viewer's request must never count as one for config.cgi. */
+static int test_endpoints(void) {
+    char admin[]  = "SCRIPT_NAME=/local/MediaMTX/config.cgi";
+    char view[]   = "SCRIPT_NAME=/local/MediaMTX/view.cgi";
+    char nested[] = "SCRIPT_NAME=/local/MediaMTX/view.cgi/config.cgi";
+    char u1[] = "REQUEST_URI=/local/MediaMTX/config.cgi", u2[] = "REQUEST_URI=/local/MediaMTX/config.cgi?action=status";
+    char u3[] = "REQUEST_URI=/local/MediaMTX/view.cgi?x=/local/MediaMTX/config.cgi";
+    char u4[] = "REQUEST_URI=/local/MediaMTX/config.cgi/x", u5[] = "REQUEST_URI=/local/MediaMTX/config.cgix";
+    char none[] = "PATH_INFO=", info[] = "PATH_INFO=/x";
+    CHECK(endpoint(ADMIN_CGI, admin, u1, none) && endpoint(ADMIN_CGI, admin, u2, NULL));
+    CHECK(endpoint(VIEW_CGI, view, u3, none));
+    CHECK(!endpoint(ADMIN_CGI, view, u3, none) && !endpoint(ADMIN_CGI, view, u1, none));
+    CHECK(!endpoint(ADMIN_CGI, admin, u3, none) && !endpoint(ADMIN_CGI, admin, u4, none));
+    CHECK(!endpoint(ADMIN_CGI, admin, u5, none) && !endpoint(ADMIN_CGI, admin, u1, info));
+    CHECK(!endpoint(ADMIN_CGI, nested, u1, none) && !endpoint(VIEW_CGI, nested, u3, none));
+    CHECK(!endpoint(ADMIN_CGI, admin, none, NULL) && !endpoint(ADMIN_CGI, none, u1, NULL));
+    return 0;
+}
+
 int main(void) {
+    if (test_endpoints())        return 1;
     if (test_url_helpers())      return 1;
     if (test_same_origin())      return 1;
     if (test_mp4_next())         return 1;
@@ -543,8 +672,11 @@ int main(void) {
     if (test_resolve_recording()) return 1;
     if (test_is_recording_name()) return 1;
     if (test_get_record_base_unset()) return 1;
+    if (test_days()) return 1;
+    if (test_folders()) return 1;
     if (test_looks_like_config()) return 1;
     if (test_validate_config())  return 1;
+    if (test_path_ready())       return 1;
     printf("all %d checks passed\n", tests_run);
     return 0;
 }

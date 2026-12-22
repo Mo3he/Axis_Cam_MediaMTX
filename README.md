@@ -43,13 +43,19 @@ router" that routes media streams from one end to the other.
 - **Built-in web configuration editor:** edit `mediamtx.yml` directly from the
   browser with YAML syntax highlighting, then save and restart the server to
   apply changes. No SSH or SFTP needed.
-- **Live view page:** lists the stream paths in your configuration with
-  one-click links to MediaMTX's built-in HLS and WebRTC players and copyable
-  RTSP URLs.
-- **VMS-style playback timeline:** the Recordings page shows a per-stream,
-  per-day timeline of recorded footage. Click any moment to play from that exact
-  time (stitched across segment files), drag to select a range, and export the
-  selection as a standard MP4, addressed by time, not by file.
+- **Cameras page:** add, change and remove Axis cameras without writing YAML.
+  Their passwords are kept apart from the configuration and never shown again.
+- **All settings page:** every MediaMTX setting with its help text, default and
+  a field of the right kind, so `mediamtx.yml` does not have to be edited by hand.
+- **View-only access:** if you turn it on, viewer accounts get the live list, the
+  recordings timeline and clip export, without the configuration.
+- **Live view page:** shows the video of every camera and path in the
+  configuration, also over HTTPS, with links to MediaMTX's built-in HLS and
+  WebRTC players and copyable RTSP URLs.
+- **Find footage by time:** the Recordings page marks the days with recordings
+  and shows a timeline of the day with its gaps. Click any moment to play from
+  that exact time (stitched across files), zoom in, step from part to part, and
+  save a clip by start and end time as a standard MP4.
 - **Recordings browser:** list recorded segments with a date/time filter, play
   or download them in the browser, delete individual segments, and see the
   storage card's disk usage.
@@ -111,15 +117,78 @@ page provides a full editor for `mediamtx.yml`:
   recovering from a bad edit.
 - **Show log:** view the application system log.
 
-The editor is admin-access only and authenticates against the device user pool,
-the same as VAPIX.
+The configuration and the cameras are admin-access only and authenticate against
+the device user pool, the same as VAPIX. Viewer accounts have pages of their own:
+see [View-only access](#view-only-access).
+
+### All settings
+
+The **All settings** page (`https://<device ip>/local/MediaMTX/settings.html`)
+has every setting of the bundled MediaMTX version: the global ones, the defaults
+for all paths, and those of each path. Choose at the top which of these to
+change, or type in the search box. Each setting has MediaMTX's own help text and
+default. Changed ones are marked, **Only changed** lists them, and **Back to
+default** undoes one.
+
+- **Save** checks the settings with MediaMTX first and saves nothing it refuses.
+  MediaMTX applies a saved change by itself, without a restart. The file as it was
+  before is kept as the backup (**Load backup** on the Configuration page).
+- The page writes to `mediamtx.yml`, and only to the lines of the settings you
+  change. Your comments and everything else stay as they are, with one exception:
+  comments inside an entry of a list (such as one user of `authInternalUsers`) are
+  lost when you change that entry.
+- Passwords, passphrases and tokens are never sent to the page: a saved one is
+  shown as dots and stays as it is until you type a new one. This goes for
+  passwords in addresses such as `rtsp://user:password@...` too. It cannot
+  recognize a password inside a command (`runOn...`), and the editor on the
+  Configuration page still shows the whole file.
+- Settings the app needs for its own pages are marked **Managed by the app** and
+  cannot be changed there: the addresses of the control API and the playback
+  server and, for a camera from the Cameras page, its address and recording. The
+  page links to where they are changed.
+- If the file was changed elsewhere since the page was loaded, Save says so
+  instead of overwriting it.
+- YAML the page cannot change safely (anchors, tags, text over several lines) is
+  refused with its line number. Use the editor on the Configuration page then.
+
+### Adding cameras without YAML
+
+The **Cameras** page (`https://<device ip>/local/MediaMTX/cameras.html`) adds
+Axis cameras by address, user name and password, with a choice of video codec,
+frame rate and audio. Each one becomes a path with the name you give it, for
+example `rtsp://<device ip>:8554/front`. Changes take effect when MediaMTX
+restarts: the page has a button for it, so you can add several cameras first.
+It then shows which of them deliver video.
+
+- Names have lowercase letters and digits only, because of how MediaMTX reads
+  settings from its environment. Up to 32 cameras.
+- The cameras are stored in a file of their own that only the app can read, not
+  in `mediamtx.yml`, and are handed to MediaMTX when it starts. The page never
+  shows a saved password. To change a camera's address or user name, type its
+  password again.
+- **Record** saves a camera's video to the disk chosen under **Recording
+  storage** on the same page, for the number of days set there. The choice
+  applies to every camera with Record on. A camera without Record is never
+  recorded, whatever `record` under `pathDefaults` says.
+- Turning Record off, or removing the camera, keeps what it has recorded: it can
+  still be played, and is not deleted after the number of days anymore. Delete it
+  on the Recordings page when you no longer need it. This does not go for a path
+  you remove from `mediamtx.yml`: its recordings are deleted after
+  `recordDeleteAfter` under `pathDefaults`, one day unless you change it.
+- Choosing another disk leaves what is on the first one there. The Recordings page
+  shows only the disk that is chosen, and recordings on the other are not deleted
+  by age. Choose it again to see them.
+- Other settings under `pathDefaults` apply to these cameras too.
+- Cameras already written in `mediamtx.yml` go on working and are changed there.
+  If both have a path of the same name, the address from the Cameras page is
+  used.
 
 ### Special characters in camera passwords
 
-In a `source` URL such as `rtsp://user:password@192.168.1.50/...`, some
-characters in the user name or password must be percent-encoded, or MediaMTX
-refuses the URL (`'source': not a valid URL`). These work as they are:
-letters, digits and `- . _ ~ ! $ & ' ( ) * + , ; = : @`. Everything else must be
+The Cameras page takes any password as it is. In `mediamtx.yml`, in a `source`
+URL such as `rtsp://user:password@192.168.1.50/...`, some characters in the
+user name or password must be percent-encoded, or MediaMTX refuses the URL
+(`'source': not a valid URL`). These work as they are: letters, digits and `- . _ ~ ! $ & ' ( ) * + , ; = : @`. Everything else must be
 encoded, for example:
 
 | Character | Write | Character | Write |
@@ -129,9 +198,14 @@ encoded, for example:
 | `/` | `%2F` | space | `%20` |
 
 The editor points out the lines that need it, and **Encode them** fixes them.
-It cannot see one case: a password that really contains a `%` followed by two
-hexadecimal digits, such as `50%25off`, looks already encoded. Write its `%` as
-`%25` yourself.
+Two cases it leaves to you:
+
+- A password that really contains a `%` followed by two hexadecimal digits, such as
+  `50%25off`, looks already encoded and is not pointed out. Write its `%` as `%25`.
+- Digits followed by `?`, `/` or `#`, as in `root:2024?x@host`, look like a host
+  and port, and `user:p@ss/w@host` can be read in two ways as well. The editor
+  points these lines out but does not change them. When the first part looks like
+  an address, as in `my.name:2024?x@host`, it cannot tell and says nothing.
 
 ### Changes made through the MediaMTX Control API are not saved
 
@@ -178,8 +252,12 @@ with the commented block that follows it, uncommented.
 
 Recording is disabled by default, and **`recordPath` is deliberately left unset**
 in the bundled configuration. There is no value that is correct on every device,
-because the storage area is named after the disk that is fitted. Choose one
-before you enable recording.
+because the storage area is named after the disk that is fitted.
+
+For cameras added on the [Cameras page](#adding-cameras-without-yaml), choose the
+disk there: the page lists the ones that are mounted, and no YAML is needed. A
+`recordPath` in the configuration goes before that choice. For paths written in
+`mediamtx.yml`, set `recordPath` before you enable recording:
 
 | Device | Storage area | `recordPath` |
 | --- | --- | --- |
@@ -214,11 +292,36 @@ otherwise stay on `fmp4`.
 
 ## Viewing live streams
 
-The **Live** page (`https://<device ip>/local/MediaMTX/live.html`) lists every
-path in the configuration with links to MediaMTX's built-in HLS and WebRTC
-players and a copyable RTSP URL. The players are served by MediaMTX itself on
-their own ports (8888 for HLS, 8889 for WebRTC by default), so they open in a new
-tab; make sure those ports are reachable from your browser.
+The **Live** page (`https://<device ip>/local/MediaMTX/live.html`) shows the video
+of every camera and path in the configuration. All of them that are in sight play;
+one that is scrolled away, or in a browser tab nobody looks at, stops, to spare the
+device. Each open page gets a stream of its own for every video that plays.
+
+- The video comes over WebRTC, always encrypted, so it also plays when the page is
+  opened over HTTPS. The browser must be able to reach UDP port `8189` of the
+  device. Port 8889 is not needed for it.
+- H.264 plays in every browser, H.265 only in some: the page says so when it
+  cannot play. Browsers have no AAC sound over WebRTC; other sound has a button.
+- There is no video on the page when `webrtc` is off or `webrtcEncryption` is on.
+
+Under each video are links to MediaMTX's own HLS and WebRTC players and a button
+that copies the RTSP URL. The players are served by MediaMTX itself on their own
+ports (8888 for HLS, 8889 for WebRTC by default), so they open in a new tab; make
+sure those ports are reachable from your browser.
+
+### View-only access
+
+This is off until an administrator turns it on, under **Viewer accounts** on the
+Cameras page. It then goes for every account with viewer rights on the device, and
+for the recordings of every camera. These accounts can open
+`https://<device ip>/local/MediaMTX/view.html`. It has the Live page and the
+recordings timeline, with playback and MP4 export by time. The configuration,
+the Cameras page, the list of recorded files and deleting stay with
+administrators: the device refuses them to viewer accounts.
+
+This covers the app's pages. The streams themselves, on ports 8554, 8888 and
+8889, follow MediaMTX's own users (`authInternalUsers`), which by default let
+anyone who can reach the ports watch.
 
 ### Example: allow anonymous viewing of an RTSP stream
 
@@ -248,36 +351,54 @@ have a source that does not support TCP.
 When recording is enabled for a path, segments are written to the storage
 location set by `recordPath`, which you must choose for your device: see
 [Recording storage](#recording-storage). Open the **Recordings** page from the
-link in the settings page header, or browse to
-`https://<device ip>/local/MediaMTX/recordings.html`. Like the config editor, it
-is admin-access only.
+link at the top of the other pages, or browse to
+`https://<device ip>/local/MediaMTX/recordings.html`. Viewer accounts use
+[`view.html`](#view-only-access).
 
-### Playback timeline
+### Finding footage
 
-The top of the page is a VMS-style timeline: pick a stream and a day, and the
-recorded periods are drawn on a 24-hour bar (gaps stay empty). Click anywhere in
-a recorded period to start playback from that moment; MediaMTX's playback server
-extracts the footage by time and stitches it across segment files, so playback
-runs seamlessly past file boundaries and jumps over gaps automatically. Drag on
-the bar to select a range, then play it or download it as a standard MP4 clip.
+Choose a camera and a day. Days with recordings are marked in the calendar, and
+**Latest** goes to the newest one. The bar below the video shows what was recorded
+on that day, with the gaps:
+
+- Click the bar to play from that time. Playback goes on across files and jumps
+  over gaps. **Previous part** and **Next part** go to where recording stopped and
+  started again, on other days too.
+- **Zoom in** down to seconds with the buttons, or with Ctrl and the mouse wheel.
+- **Save a clip:** drag on the bar, type the times, or use **Now playing** while
+  you watch, then **Download MP4**. A clip cannot go over a gap, so times with
+  gaps between them give one file for each part.
+- **Parts of this day** lists the parts with start, end and length.
+
+Times are those of your browser. The page says so when the device's clock is in
+another time zone. Days on which the clocks change have 23 or 25 hours.
+
+Browsers differ in which video they can play: many cannot play H.265. The page
+then says so and offers the download, which players such as VLC can open. Record
+in H.264 to play recordings in every browser.
 
 The timeline is powered by the MediaMTX playback server, which the default
 configuration enables on `127.0.0.1:9996` (localhost only, it is never exposed
-to the network; the web UI reaches it through the authenticated `config.cgi`
-proxy). If you upgraded with an existing configuration, add these two lines and
-Save & Restart to activate the timeline:
+to the network; the pages reach it through the app). If you upgraded with an
+existing configuration, set these two on the Configuration page to activate it:
 
 ```yaml
 playback: yes
 playbackAddress: 127.0.0.1:9996
 ```
 
-### Segment files
+It finds recordings through the configuration of their camera or path. Those of a
+path removed from `mediamtx.yml`, or with file names from an earlier `recordPath`
+in the same folder, are under **Recorded files** but may not be on the timeline.
+Recordings in another folder or on another disk are not on the page at all. Up to
+five recordings can be watched or saved at the same time.
 
-Below the timeline, the recorded segments are listed with a stream and date/time
-filter; each can be played inline, downloaded, or deleted. `.ts` segments
-(`recordFormat: mpegts`) are listed and can be downloaded or deleted but not
-played. The page also shows how full the recording storage is.
+### Recorded files
+
+At the bottom of the page, administrators have the list of files with a camera and
+date/time filter; each can be played, downloaded, or deleted. `.ts` files
+(`recordFormat: mpegts`) can be downloaded or deleted but not played. The page also
+shows how full the disk is, and says when it is full or missing.
 
 Your configuration is stored in the app's persistent `localdata` directory and
 is kept across application upgrades. Uninstalling the ACAP removes the
@@ -412,14 +533,21 @@ The `.eap` package is created under `/opt/app` inside the image.
 
 ### Tests
 
-Host-side unit tests cover the MP4 box parsing used by the recordings player and
-the request helpers in `config.c`. They build against a stub FastCGI header, so
-no dependencies are needed:
+Host-side unit tests cover the C code and the logic of the pages. They need a C
+compiler, Ruby, Node.js and, for the list of settings, Python with PyYAML:
 
 ```sh
-cc -Wall -Wextra -Werror -fsanitize=address,undefined -Itests/fcgi_stub tests/test_mp4.c -o tests/test_mp4
-./tests/test_mp4
+sh tests/run.sh
 ```
+
+### The list of settings
+
+`ci/settings-schema.py` makes `html/settings.json`, the list behind the All
+settings page, during the Docker build. It reads the sources of the bundled
+MediaMTX version, so the settings of a new version show up by themselves. The
+build fails when a setting has a type the page has no field for, when MediaMTX's
+own sources disagree, or when MediaMTX treats a setting as secret and the app
+would show it.
 
 ## Links
 

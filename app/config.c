@@ -13,8 +13,15 @@
  *   GET  config.cgi?action=timeline&path=<name>[&start=..&end=..] -> proxies playback /list
  *   GET  config.cgi?action=clip&path=<name>&start=<RFC3339>&duration=<secs>
  *        [&format=fmp4|mp4][&download=1] -> proxies playback /get
+ *   POST config.cgi?action=whep&path=<name>     -> start live video: WebRTC offer in, answer out
  *   POST config.cgi                   -> overwrite mediamtx.yml with request body
  *   POST config.cgi?action=restart    -> restart the MediaMTX process
+ *   GET  config.cgi?action=settings   -> JSON: mediamtx.yml without its secrets, and its version
+ *   POST config.cgi?action=settings-save&version=<v> -> the same text changed, saved with the secrets put back
+ *   GET  config.cgi?action=live, days -> JSON: as view.cgi, for administrators
+ *   POST config.cgi?action=viewers    -> whether viewer accounts may use view.cgi (on=1 or 0)
+ *   GET  config.cgi?action=cameras    -> JSON: cameras of the Cameras page, disks, storage choice
+ *   POST config.cgi?action=camera-save, camera-delete, storage-save -> change them (form fields)
  *   POST config.cgi?action=delete&file=<rel>    -> delete a recording
  *
  * Served by a thread pool so a long-running clip stream cannot block status/timeline polls.
@@ -35,6 +42,7 @@
 #include <pthread.h>
 #include <signal.h>
 #include <spawn.h>
+#include <stdatomic.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -49,9 +57,14 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "cameras.h"
+#include "secrets.h"
+
 extern char** environ;
 
-#define APPDIR       "/usr/local/packages/MediaMTX"
+#ifndef APPDIR /* the tests have their own */
+#define APPDIR "/usr/local/packages/MediaMTX"
+#endif
 #define LOCALDATA    APPDIR "/localdata"
 #define CONF_FILE    LOCALDATA "/mediamtx.yml"
 #define DEFAULT_FILE APPDIR "/mediamtx.defaults.yml"
@@ -60,13 +73,33 @@ extern char** environ;
 #define TMP_FILE     LOCALDATA "/mediamtx.yml.tmp" /* .<tid> appended per thread */
 #define BAK_FILE     LOCALDATA "/mediamtx.yml.bak"
 
+/* The two endpoints of the manifest. Both arrive on the same socket. */
+#define ADMIN_CGI "/local/MediaMTX/config.cgi"
+#define VIEW_CGI  "/local/MediaMTX/view.cgi"
+
+#define CAMERAS_FILE LOCALDATA "/cameras.tsv"
+#define STORAGE_FILE LOCALDATA "/storage.tsv"
+#define REMOVED_FILE LOCALDATA "/removed.tsv" /* names of removed cameras that have recordings */
+#define REMOVED_MAX  256
+#define VIEWERS_FILE LOCALDATA "/viewers.on" /* there when viewer accounts may use view.cgi */
 #define MTX_BIN      APPDIR "/lib/mediamtx"
 
 /* A check that takes longer than this is given up, and the save goes through. */
 #define CHECK_TIMEOUT_MS 20000
 #define CHECK_MSG_MAX    2048
 
-#define NUM_WORKERS 4
+#define RELOAD_GAP_MS 1300
+
+/* The page's copy of mediamtx.yml; the editor of the whole file has no limit. */
+#define SETTINGS_MAX (1024 * 1024)
+
+/* A player holds a worker for as long as it plays or is paused, so there are more
+ * workers than clips: the rest of the app goes on answering. */
+#define NUM_WORKERS 8
+#define WHEP_MAX    3 /* videos that start at the same time; the other workers stay free */
+#define OFFER_MAX   (64 * 1024)
+#define WEBRTC_PORT_DEFAULT 8889
+#define CLIPS_MAX   5
 #define PLAYBACK_PORT_DEFAULT 9996
 
 static void send_text_file(FCGX_Request* r, const char* path) {
@@ -214,6 +247,26 @@ static void check_message(char* out) {
         out[--n] = '\0';
 }
 
+static char* camera_env(void);
+
+/* The environment MediaMTX will start with: ours and the variables of the
+ * cameras (text, one per line). An array to free; its strings are not copies. */
+static char** environment_with(char* text) {
+    size_t n = 0, lines = 1;
+    while (environ[n])
+        n++;
+    for (const char* p = text; p && *p; p++)
+        lines += *p == '\n';
+    char** env = calloc(n + lines + 1, sizeof(*env));
+    if (!env)
+        return NULL;
+    memcpy(env, environ, n * sizeof(*env));
+    char* rest = NULL;
+    for (char* line = text ? strtok_r(text, "\n", &rest) : NULL; line; line = strtok_r(NULL, "\n", &rest))
+        env[n++] = line;
+    return env;
+}
+
 /* Runs "mediamtx --validate-conf=<path>". Returns 1 when MediaMTX accepts the
  * file, 0 when it refuses it (the reason in msg), -1 when the check itself could
  * not run or finish; that must never block a save. */
@@ -231,8 +284,14 @@ static int validate_config(const char* bin, const char* path, int timeout_ms, ch
     posix_spawn_file_actions_init(&fa);
     posix_spawn_file_actions_adddup2(&fa, fds[1], STDOUT_FILENO);
     posix_spawn_file_actions_adddup2(&fa, fds[1], STDERR_FILENO);
-    pid_t pid;
-    int   rc = posix_spawn(&pid, bin, &fa, NULL, argv, environ);
+    /* A path of the Cameras page has its source there, and settings for it in the
+     * file are only right together with that. */
+    char*  cameras = camera_env();
+    char** env     = environment_with(cameras);
+    pid_t  pid;
+    int    rc = posix_spawn(&pid, bin, &fa, NULL, argv, env ? env : environ);
+    free(env);
+    free(cameras);
     posix_spawn_file_actions_destroy(&fa);
     close(fds[1]);
     if (rc != 0) {
@@ -268,13 +327,23 @@ static int validate_config(const char* bin, const char* path, int timeout_ms, ch
     }
     close(fds[0]);
     msg[len] = '\0';
-    if (!done)
-        kill(pid, SIGKILL);
 
-    int status = 0;
-    while (waitpid(pid, &status, 0) < 0)
-        if (errno != EINTR)
-            return -1;
+    /* The end of its output is not yet its end, so the same limit goes on. */
+    int   status = 0;
+    pid_t ended  = 0;
+    while (done && (ended = waitpid(pid, &status, WNOHANG)) == 0) {
+        if (now_ms() >= deadline)
+            done = 0;
+        else
+            usleep(10000);
+    }
+    if (!done) {
+        kill(pid, SIGKILL);
+        while ((ended = waitpid(pid, &status, 0)) < 0 && errno == EINTR)
+            ;
+    }
+    if (ended < 0)
+        return -1;
     if (!done || !WIFEXITED(status)) {
         syslog(LOG_WARNING, "the configuration check did not finish; saving without it");
         return -1;
@@ -288,9 +357,44 @@ static int validate_config(const char* bin, const char* path, int timeout_ms, ch
     return 0;
 }
 
-/* Atomic replace via a per-thread temp file so concurrent saves cannot interleave.
- * Returns -2 when the body is not a MediaMTX config, -3 when MediaMTX refuses it
+/* Held while mediamtx.yml is replaced, so a save based on an older file is noticed. */
+static pthread_mutex_t config_lock = PTHREAD_MUTEX_INITIALIZER;
+
+/* MediaMTX reloads its file when it changes, but overlooks a change that comes
+ * less than a second after another. Call with config_lock held. */
+static void wait_for_reload(void) {
+    static struct timespec last;
+    struct timespec        now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    long long passed = (now.tv_sec - last.tv_sec) * 1000LL + (now.tv_nsec - last.tv_nsec) / 1000000;
+    if (last.tv_sec && passed < RELOAD_GAP_MS)
+        usleep((useconds_t)(RELOAD_GAP_MS - passed) * 1000);
+    clock_gettime(CLOCK_MONOTONIC, &last);
+}
+
+/* Puts a checked file in place of mediamtx.yml, with a backup of the old one.
+ * Returns -2 when it is not a MediaMTX config, -3 when MediaMTX refuses it
  * (the reason in msg); the current one is kept. */
+static int install_config(const char* tmppath, char* msg, size_t msgsz) {
+    int rc = 0;
+    if (!looks_like_config(tmppath))
+        rc = -2;
+    else if (validate_config(MTX_BIN, tmppath, CHECK_TIMEOUT_MS, msg, msgsz) == 0)
+        rc = -3;
+    if (rc != 0) {
+        unlink(tmppath);
+        return rc;
+    }
+    backup_config(); /* only after the new config arrived intact */
+    wait_for_reload();
+    if (rename(tmppath, CONF_FILE) != 0) {
+        syslog(LOG_ERR, "rename to %s failed: %s", CONF_FILE, strerror(errno));
+        return -1;
+    }
+    return 0;
+}
+
+/* Atomic replace via a per-thread temp file so concurrent saves cannot interleave. */
 static int save_config(FCGX_Request* r, int tid, char* msg, size_t msgsz) {
     const char* cl = FCGX_GetParam("CONTENT_LENGTH", r->envp);
     long remaining  = cl ? atol(cl) : -1;
@@ -317,6 +421,11 @@ static int save_config(FCGX_Request* r, int tid, char* msg, size_t msgsz) {
             }
             remaining -= n;
         }
+        if (remaining > 0) { /* cut off: what arrived could still be valid YAML */
+            fclose(f);
+            unlink(tmppath);
+            return -1;
+        }
     } else {
         while ((n = FCGX_GetStr(buf, sizeof(buf), r->in)) > 0) {
             if (fwrite(buf, 1, (size_t)n, f) != (size_t)n) {
@@ -332,49 +441,56 @@ static int save_config(FCGX_Request* r, int tid, char* msg, size_t msgsz) {
     }
     fclose(f);
 
-    if (!looks_like_config(tmppath)) {
-        unlink(tmppath);
-        return -2;
-    }
-    if (validate_config(MTX_BIN, tmppath, CHECK_TIMEOUT_MS, msg, msgsz) == 0) {
-        unlink(tmppath);
-        return -3;
-    }
-    backup_config(); /* only after the new config arrived intact */
-    if (rename(tmppath, CONF_FILE) != 0) {
-        syslog(LOG_ERR, "rename to %s failed: %s", CONF_FILE, strerror(errno));
-        return -1;
-    }
-    return 0;
+    pthread_mutex_lock(&config_lock);
+    int rc = install_config(tmppath, msg, msgsz);
+    pthread_mutex_unlock(&config_lock);
+    return rc;
 }
 
-/* recordPath up to its first '%' placeholder. Empty when unset: there is no safe
- * default, since the storage area is named after the disk and varies by device. */
+/* The part of a recordPath before its first placeholder. */
+static void record_folder(char* path) {
+    path[strcspn(path, "%")] = '\0';
+    for (size_t n = strlen(path); n > 0 && (path[n - 1] == '/' || path[n - 1] == ' '); n--)
+        path[n - 1] = '\0';
+}
+
+/* recordPath of mediamtx.yml for every path, as a folder. The old setting outside
+ * pathDefaults goes first, as in MediaMTX. That of a single path does not count.
+ * Empty when unset. */
+static void get_yaml_record_base(char* out, size_t outsz) {
+    if (!yaml_setting(CONF_FILE, NULL, "recordPath", out, outsz) || !out[0])
+        yaml_setting(CONF_FILE, "", "recordPath", out, outsz);
+    record_folder(out);
+}
+
+struct first_base {
+    char*  out;
+    size_t outsz;
+};
+
+static void first_path_base(const char* name, void* arg) {
+    struct first_base* b = arg;
+    if (!b->out[0] && yaml_setting(CONF_FILE, name, "recordPath", b->out, b->outsz))
+        record_folder(b->out);
+}
+
+/* Where cameras are recorded: recordPath of mediamtx.yml, else the disk chosen on
+ * the Cameras page. Empty without either: there is no safe default, since the
+ * storage area is named after the disk and varies by device. */
+static void get_camera_base(char* out, size_t outsz) {
+    storage_t storage;
+    get_yaml_record_base(out, outsz);
+    if (!out[0] && storage_load(STORAGE_FILE, &storage))
+        storage_base(&storage, out, outsz);
+}
+
+/* Where the Recordings page looks: the same, or else the folder of the first path
+ * that has one of its own. */
 static void get_record_base(char* out, size_t outsz) {
-    out[0] = '\0';
-    FILE* f = fopen(CONF_FILE, "r");
-    if (f) {
-        char line[1024];
-        while (fgets(line, sizeof(line), f)) {
-            const char* p = line;
-            while (*p == ' ' || *p == '\t')
-                p++;
-            if (*p == '#')
-                continue;
-            if (strncmp(p, "recordPath:", 11) != 0)
-                continue;
-            p += 11;
-            while (*p == ' ' || *p == '\t')
-                p++;
-            size_t i = 0;
-            while (*p && *p != '%' && *p != '\r' && *p != '\n' && i + 1 < outsz)
-                out[i++] = *p++;
-            out[i] = '\0';
-            while (i > 0 && (out[i - 1] == '/' || out[i - 1] == ' ' || out[i - 1] == '\t'))
-                out[--i] = '\0';
-            break;
-        }
-        fclose(f);
+    get_camera_base(out, outsz);
+    if (!out[0]) {
+        struct first_base b = {out, outsz};
+        yaml_paths(CONF_FILE, first_path_base, &b);
     }
 }
 
@@ -438,7 +554,23 @@ static int playback_port(void) {
 
 /* The web UI polls this after a restart to detect a crash-looping config. */
 static void json_puts_escaped(FCGX_Stream* out, const char* s);
+static void send_error(FCGX_Request* r, const char* status, const char* msg);
+static char* read_body(FCGX_Request* r, size_t max);
 static void find_unwritable(const char* base, char* out, size_t outsz);
+
+/* The folder, or as long as it is not made yet, the nearest one above it. */
+static void nearest_folder(const char* path, char* out, size_t outsz) {
+    struct stat st;
+    snprintf(out, outsz, "%s", path);
+    while (stat(out, &st) != 0) {
+        char* slash = strrchr(out, '/');
+        if (!slash || slash == out) {
+            snprintf(out, outsz, "/");
+            return;
+        }
+        *slash = '\0';
+    }
+}
 
 static void send_status(FCGX_Request* r) {
     long  pid = 0;
@@ -471,53 +603,75 @@ static void send_status(FCGX_Request* r) {
     FCGX_FPrintF(r->out, "\"}");
 }
 
-/* The first folder under the recordings base that MediaMTX cannot write:
- * the base itself (or, before it exists, its nearest existing parent) and
- * each per-path folder in it. AXIS OS runs every install of the app as a new
- * user, so folders left on the card by an earlier install cannot be written
- * and recording fails with "permission denied". Empty out when all is fine. */
+struct folder_check {
+    const char* base;
+    char*       out;
+    size_t      outsz;
+};
+
+static void check_folder(const char* name, void* arg) {
+    struct folder_check* c = arg;
+    char                 dir[PATH_MAX];
+    struct stat          st;
+    if (c->out[0] || (size_t)snprintf(dir, sizeof(dir), "%s/%s", c->base, name) >= sizeof(dir))
+        return;
+    if (stat(dir, &st) == 0 && S_ISDIR(st.st_mode) && access(dir, W_OK | X_OK) != 0)
+        snprintf(c->out, c->outsz, "%s", dir);
+}
+
+static int is_on(const char* value) {
+    static const char* const on[] = {"yes", "true", "on", "y"};
+    for (size_t i = 0; i < sizeof(on) / sizeof(*on); i++)
+        if (strcasecmp(value, on[i]) == 0)
+            return 1;
+    return 0;
+}
+
+/* The first folder MediaMTX records to and cannot write: the recordings base
+ * itself (or, before it exists, its nearest existing parent), or the folder in it
+ * of a camera with Record on or of a path in mediamtx.yml. AXIS OS runs every
+ * install of the app as a new user, so folders left on the card by an earlier
+ * install cannot be written and recording fails with "permission denied". Such a
+ * folder that nothing records to anymore does no harm. Empty out when all is fine. */
 static void find_unwritable(const char* base, char* out, size_t outsz) {
     out[0] = '\0';
     if (!base[0])
         return;
     char dir[PATH_MAX];
-    snprintf(dir, sizeof(dir), "%s", base);
-    struct stat st;
-    while (stat(dir, &st) != 0) {
-        char* slash = strrchr(dir, '/');
-        if (!slash || slash == dir)
-            return;
-        *slash = '\0';
-    }
+    nearest_folder(base, dir, sizeof(dir));
     if (access(dir, W_OK | X_OK) != 0) {
         snprintf(out, outsz, "%s", dir);
         return;
     }
     if (strcmp(dir, base) != 0)
         return;
-    DIR* d = opendir(base);
-    if (!d)
+    struct folder_check check = {base, out, outsz};
+    char                record[16];
+    if (yaml_setting(CONF_FILE, "", "record", record, sizeof(record)) && is_on(record)) {
+        /* Any stream is recorded, whatever its name. */
+        DIR* d = opendir(base);
+        for (struct dirent* e; d && (e = readdir(d));)
+            if (e->d_name[0] != '.')
+                check_folder(e->d_name, &check);
+        if (d)
+            closedir(d);
         return;
-    struct dirent* e;
-    while ((e = readdir(d))) {
-        if (e->d_name[0] == '.')
-            continue;
-        char child[PATH_MAX];
-        snprintf(child, sizeof(child), "%s/%s", base, e->d_name);
-        if (stat(child, &st) == 0 && S_ISDIR(st.st_mode) && access(child, W_OK | X_OK) != 0) {
-            snprintf(out, outsz, "%s", child);
-            break;
-        }
     }
-    closedir(d);
+    camera_t* cams = calloc(CAMERAS_MAX, sizeof(*cams));
+    int       n    = cams ? cameras_load(CAMERAS_FILE, cams, CAMERAS_MAX) : 0;
+    for (int i = 0; i < n; i++)
+        if (cams[i].record)
+            check_folder(cams[i].name, &check);
+    free(cams);
+    yaml_paths(CONF_FILE, check_folder, &check);
 }
 
 /* Disk usage of the filesystem holding the recordings directory. */
 static void send_storage(FCGX_Request* r, const char* base) {
     if (!base[0]) {
         send_json(r, "200 OK",
-                  "{\"ok\":false,\"error\":\"recordPath is not set in "
-                  "mediamtx.yml\"}");
+                  "{\"ok\":false,\"error\":\"no storage chosen: set recordPath in "
+                  "mediamtx.yml, or choose a disk on the Cameras page\"}");
         return;
     }
     struct statvfs vfs;
@@ -1267,36 +1421,9 @@ static int playback_connect(int port) {
     return fd;
 }
 
-/* Proxying keeps the playback server off the network, reuses the device's admin
- * auth and avoids CORS/mixed content. HTTP/1.0 so the response is never chunked. */
-static void proxy_playback(FCGX_Request* r, const char* upath,
-                           const char* query, const char* dlname) {
-    int port = playback_port();
-    if (port < 0) {
-        send_json(r, "200 OK",
-                  "{\"ok\":false,\"error\":\"playback server disabled\"}");
-        return;
-    }
-    int fd = playback_connect(port);
-    if (fd < 0) {
-        send_json(r, "200 OK",
-                  "{\"ok\":false,\"error\":\"playback server unreachable\"}");
-        return;
-    }
-
-    char req[2048];
-    int m = snprintf(req, sizeof(req),
-                     "GET %s?%s HTTP/1.0\r\n"
-                     "Host: 127.0.0.1\r\n"
-                     "Connection: close\r\n\r\n",
-                     upath, query);
-    if (m < 0 || m >= (int)sizeof(req) || write_all(fd, req, (size_t)m) != 0) {
-        close(fd);
-        send_json(r, "502 Bad Gateway",
-                  "{\"ok\":false,\"error\":\"playback request failed\"}");
-        return;
-    }
-
+/* Passes on what a server of MediaMTX answers, and closes fd. With dlname the
+ * browser saves it under that name. */
+static void pass_on_answer(FCGX_Request* r, int fd, const char* dlname) {
     /* Read the response headers (and possibly the start of the body). */
     char   hdr[8192];
     size_t hlen = 0;
@@ -1315,7 +1442,7 @@ static void proxy_playback(FCGX_Request* r, const char* upath,
     if (!body) {
         close(fd);
         send_json(r, "502 Bad Gateway",
-                  "{\"ok\":false,\"error\":\"bad playback response\"}");
+                  "{\"ok\":false,\"error\":\"bad answer from MediaMTX\"}");
         return;
     }
     size_t leftover = hlen - (size_t)(body - hdr);
@@ -1371,6 +1498,39 @@ static void proxy_playback(FCGX_Request* r, const char* upath,
         if (FCGX_PutStr(buf, (int)n, r->out) < 0)
             break;
     close(fd);
+}
+
+/* Proxying keeps the playback server off the network, reuses the device's admin
+ * auth and avoids CORS/mixed content. HTTP/1.0 so the response is never chunked. */
+static void proxy_playback(FCGX_Request* r, const char* upath,
+                           const char* query, const char* dlname) {
+    int port = playback_port();
+    if (port < 0) {
+        send_json(r, "200 OK",
+                  "{\"ok\":false,\"error\":\"playback server disabled\"}");
+        return;
+    }
+    int fd = playback_connect(port);
+    if (fd < 0) {
+        send_json(r, "200 OK",
+                  "{\"ok\":false,\"error\":\"playback server unreachable\"}");
+        return;
+    }
+
+    char req[2048];
+    int m = snprintf(req, sizeof(req),
+                     "GET %s?%s HTTP/1.0\r\n"
+                     "Host: 127.0.0.1\r\n"
+                     "Connection: close\r\n\r\n",
+                     upath, query);
+    if (m < 0 || m >= (int)sizeof(req) || write_all(fd, req, (size_t)m) != 0) {
+        close(fd);
+        send_json(r, "502 Bad Gateway",
+                  "{\"ok\":false,\"error\":\"playback request failed\"}");
+        return;
+    }
+
+    pass_on_answer(r, fd, dlname);
 }
 
 /* Build a safe download filename from the (decoded) stream path and start
@@ -1442,7 +1602,67 @@ static void handle_clip(FCGX_Request* r, const char* query) {
         clip_filename(dpath, dstart, dlname, sizeof(dlname));
         dl = dlname;
     }
-    proxy_playback(r, "/get", q, dl);
+    static atomic_int clips;
+    if (atomic_fetch_add(&clips, 1) < CLIPS_MAX)
+        proxy_playback(r, "/get", q, dl);
+    else
+        send_json(r, "503 Service Unavailable",
+                  "{\"ok\":false,\"busy\":true,\"error\":\"Too many recordings are being watched or saved at the same time.\"}");
+    atomic_fetch_sub(&clips, 1);
+}
+
+/* POST action=whep&path=<name>: starts live video in the browser. The body is the
+ * browser's WebRTC offer (SDP), the answer is MediaMTX's. Only this goes through
+ * here: the video itself goes from MediaMTX to the browser, always encrypted, so it
+ * also plays on a page that was opened over HTTPS. */
+static void handle_whep(FCGX_Request* r, const char* query) {
+    static atomic_int starting;
+    char              path[512], v[256], head[1024];
+    if (!query_param_raw(query, "path", path, sizeof(path)) || !is_safe_rawparam(path) || path[0] == '/' || strstr(path, "..")) {
+        send_error(r, "400 Bad Request", "bad path");
+        return;
+    }
+    char* offer = read_body(r, OFFER_MAX);
+    if (!offer) {
+        send_error(r, "400 Bad Request", "bad offer");
+        return;
+    }
+    conf_scalar("webrtc", v, sizeof(v));
+    int off = v[0] && !truthy(v); /* on unless turned off */
+    conf_scalar("webrtcEncryption", v, sizeof(v));
+    int encrypted = truthy(v);
+    conf_scalar("webrtcAddress", v, sizeof(v));
+    const char* colon = strrchr(v, ':');
+    long        port  = colon ? atol(colon + 1) : WEBRTC_PORT_DEFAULT;
+    if (off || encrypted || port <= 0 || port > 65535) {
+        free(offer);
+        send_error(r, "409 Conflict", off ? "WebRTC is turned off in the configuration." : "This page cannot start video while webrtcEncryption is on.");
+        return;
+    }
+    if (atomic_fetch_add(&starting, 1) >= WHEP_MAX) {
+        send_error(r, "503 Service Unavailable", "busy");
+    } else {
+        int fd = playback_connect((int)port);
+        int n  = snprintf(head,
+                         sizeof(head),
+                         "POST /%s/whep HTTP/1.0\r\n"
+                         "Host: 127.0.0.1\r\n"
+                         "Content-Type: application/sdp\r\n"
+                         "Content-Length: %zu\r\n"
+                         "Connection: close\r\n\r\n",
+                         path,
+                         strlen(offer));
+        if (fd < 0) {
+            send_error(r, "502 Bad Gateway", "MediaMTX does not answer.");
+        } else if (n < 0 || n >= (int)sizeof(head) || write_all(fd, head, (size_t)n) != 0 || write_all(fd, offer, strlen(offer)) != 0) {
+            close(fd);
+            send_error(r, "502 Bad Gateway", "MediaMTX does not answer.");
+        } else {
+            pass_on_answer(r, fd, NULL);
+        }
+    }
+    atomic_fetch_sub(&starting, 1);
+    free(offer);
 }
 
 /* Plain Range byte server: MSE issues many small Range requests, so no per-request
@@ -1555,6 +1775,775 @@ static void delete_recording(FCGX_Request* r, const char* base, const char* file
     send_json(r, "200 OK", "{\"ok\":true,\"action\":\"delete\"}");
 }
 
+/* --- Cameras page ------------------------------------------------------------ */
+
+static pthread_mutex_t cameras_lock = PTHREAD_MUTEX_INITIALIZER;
+
+/* A file as text, to free. NULL when it cannot be read or is larger than max. */
+static char* read_file(const char* path, size_t max) {
+    FILE* f = fopen(path, "rb");
+    if (!f)
+        return NULL;
+    char*  text = malloc(max + 1);
+    size_t n    = text ? fread(text, 1, max + 1, f) : 0;
+    int    ok   = text && !ferror(f) && n <= max;
+    fclose(f);
+    if (!ok || memchr(text, '\0', n)) {
+        free(text);
+        return NULL;
+    }
+    text[n] = '\0';
+    return text;
+}
+
+/* Changes with every save, whoever makes it: each is a new file. */
+static void config_version(char* out, size_t outsz) {
+    struct stat st;
+    if (stat(CONF_FILE, &st) != 0)
+        memset(&st, 0, sizeof(st));
+    snprintf(out,
+             outsz,
+             "%lld-%ld-%llu-%lld",
+             (long long)st.st_mtim.tv_sec,
+             (long)st.st_mtim.tv_nsec,
+             (unsigned long long)st.st_ino,
+             (long long)st.st_size);
+}
+
+static void send_error(FCGX_Request* r, const char* status, const char* msg);
+
+/* mediamtx.yml for the All settings page, without its secrets. */
+static void send_settings(FCGX_Request* r) {
+    char version[128];
+    int  line = 0;
+    pthread_mutex_lock(&config_lock);
+    char* text = read_file(CONF_FILE, SETTINGS_MAX);
+    config_version(version, sizeof(version));
+    pthread_mutex_unlock(&config_lock);
+    if (!text) {
+        send_error(r, "500 Internal Server Error", "Cannot read mediamtx.yml, or it is too large for this page.");
+        return;
+    }
+    char* hidden = secrets_hide(text, &line);
+    free(text);
+    if (!hidden) {
+        char msg[160];
+        snprintf(msg,
+                 sizeof(msg),
+                 "Line %d of mediamtx.yml has a password or key written in a way this page cannot hide.",
+                 line);
+        send_error(r, "409 Conflict", line ? msg : "Out of memory.");
+        return;
+    }
+    FCGX_FPrintF(r->out,
+                 "Content-Type: application/json\r\n"
+                 "Cache-Control: no-store\r\n\r\n"
+                 "{\"ok\":true,\"version\":\"%s\",\"text\":\"",
+                 version);
+    json_puts_escaped(r->out, hidden);
+    FCGX_FPrintF(r->out, "\"}");
+    free(hidden);
+}
+
+/* The request body, to free. NULL when it is larger than max, was cut off on the
+ * way (what arrived could still look complete), or memory is out. */
+static char* read_body(FCGX_Request* r, size_t max) {
+    const char* cl   = FCGX_GetParam("CONTENT_LENGTH", r->envp);
+    char*       body = malloc(max + 1);
+    size_t      len  = 0;
+    int         n;
+    while (body && len <= max && (n = FCGX_GetStr(body + len, (int)(max + 1 - len), r->in)) > 0)
+        len += (size_t)n;
+    if (body && (len > max || !cl || strtoull(cl, NULL, 10) != len || memchr(body, '\0', len))) {
+        free(body);
+        return NULL;
+    }
+    if (body)
+        body[len] = '\0';
+    return body;
+}
+
+/* Saves what the All settings page sends. NULL when it is saved, else what is
+ * wrong, in msg or a constant; *status is the HTTP status for it. */
+static const char* save_settings(const char* edited, const char* version, int tid, char* msg, size_t msgsz, const char** status) {
+    char now[128], tmppath[PATH_MAX];
+    *status = "409 Conflict";
+    config_version(now, sizeof(now));
+    if (strcmp(now, version) != 0)
+        return "The configuration was changed by someone else in the meantime. Reload the page and make the change again.";
+    char* current = read_file(CONF_FILE, SETTINGS_MAX);
+    char* text    = current ? secrets_restore(edited, current) : NULL;
+    if (!text) {
+        free(current);
+        return "A saved password or key could not be put back. Reload the page and make the change again.";
+    }
+    snprintf(tmppath, sizeof(tmppath), TMP_FILE ".%d", tid);
+    FILE* f  = fopen(tmppath, "wb");
+    int   ok = f && fputs(text, f) >= 0 && fflush(f) == 0 && fsync(fileno(f)) == 0;
+    if (f)
+        ok = fclose(f) == 0 && ok;
+    int rc = ok ? install_config(tmppath, msg, msgsz) : -1;
+    secrets_blank(msg, text);
+    free(text);
+    free(current);
+    if (rc == 0)
+        return NULL;
+    *status = rc == -1 ? "500 Internal Server Error" : "400 Bad Request";
+    if (rc == -3)
+        return msg;
+    return rc == -2 ? "This is not a MediaMTX configuration." : "Cannot save mediamtx.yml.";
+}
+
+static void handle_settings_save(FCGX_Request* r, const char* query, int tid) {
+    char  msg[CHECK_MSG_MAX] = "", version[128];
+    char* edited             = read_body(r, SETTINGS_MAX);
+    if (!edited || !query_param(query, "version", version, sizeof(version))) {
+        free(edited);
+        send_error(r, "400 Bad Request", "The configuration did not arrive whole, or is too large for this page. Nothing was saved.");
+        return;
+    }
+    const char* status;
+    pthread_mutex_lock(&config_lock);
+    const char* err = save_settings(edited, version, tid, msg, sizeof(msg), &status);
+    config_version(version, sizeof(version));
+    pthread_mutex_unlock(&config_lock);
+    free(edited);
+    if (err) {
+        send_error(r, status, err);
+        return;
+    }
+    FCGX_FPrintF(r->out,
+                 "Content-Type: application/json\r\n"
+                 "Cache-Control: no-store\r\n\r\n"
+                 "{\"ok\":true,\"version\":\"%s\"}",
+                 version);
+}
+
+/* What the Control API says about every path, as JSON to free, or NULL when it
+ * does not answer (turned off, encrypted, or not started yet). One request for
+ * all: MediaMTX logs an error for each path it is asked for and does not have. */
+static char* fetch_paths(int port) {
+    static const char req[] = "GET /v3/paths/list?itemsPerPage=1000 HTTP/1.0\r\nHost: 127.0.0.1\r\n\r\n";
+    const size_t      max   = 1024 * 1024;
+    char*             buf   = malloc(max);
+    int               fd    = buf && port > 0 ? playback_connect(port) : -1;
+    size_t            len   = 0;
+    if (fd >= 0) {
+        ssize_t n;
+        if (write_all(fd, req, sizeof(req) - 1) == 0)
+            while (len < max - 1 && (n = read(fd, buf + len, max - 1 - len)) > 0)
+                len += (size_t)n;
+        close(fd);
+    }
+    if (len > 0)
+        buf[len] = '\0';
+    if (len == 0 || !strstr(buf, "\"items\":")) {
+        free(buf);
+        return NULL;
+    }
+    return buf;
+}
+
+/* 1 when the path has video now. "ready" follows "name" in each item. */
+static int path_ready(const char* paths, const char* name) {
+    char key[CAMERA_NAME_MAX + 16];
+    snprintf(key, sizeof(key), "\"name\":\"%s\"", name);
+    const char* item = strstr(paths, key);
+    const char* next = item ? strstr(item + 1, "\"name\":\"") : NULL;
+    const char* yes  = item ? strstr(item, "\"ready\":true") : NULL;
+    return yes && (!next || yes < next);
+}
+
+/* Port of the Control API when it can be asked over plain HTTP, else -1. */
+static int api_port(void) {
+    char v[256];
+    conf_scalar("api", v, sizeof(v));
+    if (!truthy(v))
+        return -1;
+    conf_scalar("apiEncryption", v, sizeof(v));
+    if (truthy(v))
+        return -1;
+    conf_scalar("apiAddress", v, sizeof(v));
+    const char* c    = strrchr(v, ':');
+    long        port = c ? atol(c + 1) : 9997;
+    return port > 0 && port <= 65535 ? (int)port : -1;
+}
+
+/* 1 when the file was changed after MediaMTX last started. */
+static int newer_than_start(const char* path) {
+    struct stat file, pid;
+    if (stat(path, &file) != 0)
+        return 0;
+    if (stat(PID_FILE, &pid) != 0)
+        return 1;
+    return file.st_mtim.tv_sec != pid.st_mtim.tv_sec ? file.st_mtim.tv_sec > pid.st_mtim.tv_sec
+                                                     : file.st_mtim.tv_nsec > pid.st_mtim.tv_nsec;
+}
+
+static int cameras_pending(void) {
+    return newer_than_start(CAMERAS_FILE) || newer_than_start(STORAGE_FILE);
+}
+
+/* 1 when this disk is mounted: without one, its folder is in memory. */
+static int area_mounted(const char* area, struct statvfs* vfs) {
+    char        root[PATH_MAX];
+    struct stat disk, above;
+    snprintf(root, sizeof(root), STORAGE_AREAS_DIR "/%s/root", area);
+    return stat(root, &disk) == 0 && S_ISDIR(disk.st_mode) && stat(STORAGE_AREAS_DIR, &above) == 0 &&
+           disk.st_dev != above.st_dev && statvfs(root, vfs) == 0;
+}
+
+static const char* storage_state(const char* base, char* folder, size_t foldersz);
+
+static int viewers_allowed(void) {
+    return access(VIEWERS_FILE, F_OK) == 0;
+}
+
+/* The mounted disks, and what was chosen. */
+static void put_storage(FCGX_Request* r) {
+    char      yaml[PATH_MAX];
+    storage_t storage;
+    int       saved = storage_load(STORAGE_FILE, &storage);
+    get_yaml_record_base(yaml, sizeof(yaml));
+    FCGX_FPrintF(r->out,
+                 "\"storage\":{\"saved\":%s,\"area\":\"%s\",\"days\":%d,\"yamlPath\":\"",
+                 saved ? "true" : "false",
+                 storage.area,
+                 storage.days);
+    json_puts_escaped(r->out, yaml);
+    FCGX_FPrintF(r->out, "\",\"areas\":[");
+    DIR* d     = opendir(STORAGE_AREAS_DIR);
+    int  first = 1;
+    for (struct dirent* e; d && (e = readdir(d));) {
+        struct statvfs vfs;
+        storage_t      valid;
+        if (e->d_name[0] == '.' || storage_from_form(e->d_name, "0", &valid) || !area_mounted(e->d_name, &vfs))
+            continue;
+        FCGX_FPrintF(r->out,
+                     "%s{\"name\":\"%s\",\"total\":%llu,\"free\":%llu}",
+                     first ? "" : ",",
+                     e->d_name,
+                     (unsigned long long)vfs.f_blocks * vfs.f_frsize,
+                     (unsigned long long)vfs.f_bavail * vfs.f_frsize);
+        first = 0;
+    }
+    if (d)
+        closedir(d);
+    FCGX_FPrintF(r->out, "]}");
+}
+
+/* The list without passwords: only whether one is set. */
+static void send_cameras(FCGX_Request* r) {
+    camera_t* cams = calloc(CAMERAS_MAX, sizeof(*cams));
+    int       n    = -1;
+    if (cams) {
+        pthread_mutex_lock(&cameras_lock);
+        n = cameras_load(CAMERAS_FILE, cams, CAMERAS_MAX);
+        pthread_mutex_unlock(&cameras_lock);
+    }
+    if (n < 0) {
+        free(cams);
+        send_json(r, "500 Internal Server Error", "{\"ok\":false,\"error\":\"cannot read the camera list\"}");
+        return;
+    }
+    char* paths = fetch_paths(api_port());
+    FCGX_FPrintF(r->out,
+                 "Content-Type: application/json\r\n"
+                 "Cache-Control: no-store\r\n\r\n"
+                 "{\"ok\":true,\"max\":%d,\"pending\":%s,\"viewers\":%s,",
+                 CAMERAS_MAX,
+                 cameras_pending() ? "true" : "false",
+                 viewers_allowed() ? "true" : "false");
+    put_storage(r);
+    FCGX_FPrintF(r->out, ",\"cameras\":[");
+    for (int i = 0; i < n; i++) {
+        const camera_t* c = &cams[i];
+        char            user[sizeof(c->user)];
+        camera_decode(c->user, user, sizeof(user));
+        FCGX_FPrintF(r->out, "%s{\"name\":\"%s\",\"host\":\"%s\",\"user\":\"", i ? "," : "", c->name, c->host);
+        json_puts_escaped(r->out, user);
+        FCGX_FPrintF(r->out,
+                     "\",\"hasPassword\":%s,\"codec\":\"%s\",\"fps\":%d,\"audio\":%s,\"record\":%s,\"inYaml\":%s,\"ready\":%s}",
+                     *c->pass ? "true" : "false",
+                     c->codec,
+                     c->fps,
+                     c->audio ? "true" : "false",
+                     c->record ? "true" : "false",
+                     yaml_has_path(CONF_FILE, c->name) ? "true" : "false",
+                     !paths ? "null" : path_ready(paths, c->name) ? "true" : "false");
+    }
+    FCGX_FPrintF(r->out, "]}");
+    free(paths);
+    free(cams);
+}
+
+static void send_error(FCGX_Request* r, const char* status, const char* msg) {
+    FCGX_FPrintF(r->out,
+                 "Status: %s\r\n"
+                 "Content-Type: application/json\r\n"
+                 "Cache-Control: no-store\r\n\r\n"
+                 "{\"ok\":false,\"error\":\"",
+                 status);
+    json_puts_escaped(r->out, msg);
+    FCGX_FPrintF(r->out, "\"}");
+}
+
+/* A form field of the body, "" when absent. A value that does not fit is cut to
+ * outsz - 1, which is above every limit camera_from_form checks. */
+static const char* form_field(const char* body, const char* key, char* out, size_t outsz) {
+    if (!query_param(body, key, out, outsz))
+        out[0] = '\0';
+    return out;
+}
+
+/* 0 only when the folder of a camera is there to look at and has no recording. */
+static int may_have_recordings(const char* base, const char* name) {
+    char folder[256], dir[PATH_MAX + CAMERA_NAME_MAX + 2];
+    int  found = 0;
+    if (!base[0] || strcmp(storage_state(base, folder, sizeof(folder)), "missing") == 0)
+        return 1;
+    snprintf(dir, sizeof(dir), "%s/%s", base, name);
+    DIR* d = opendir(dir);
+    if (!d)
+        return errno != ENOENT;
+    for (struct dirent* e; !found && (e = readdir(d));)
+        found = is_recording_name(e->d_name);
+    closedir(d);
+    return found;
+}
+
+/* Adds a name to the removed cameras, or takes it away. Names whose recordings
+ * are gone are dropped only when the list is full: they may be on a disk that is
+ * not the chosen one now. Returns NULL, or what is wrong. */
+static const char* change_removed(const char* name, int add) {
+    char (*names)[CAMERA_NAME_MAX + 1] = calloc(REMOVED_MAX + 1, sizeof(*names));
+    char        base[PATH_MAX];
+    const char* err = NULL;
+    int         n   = names ? names_load(REMOVED_FILE, names, REMOVED_MAX) : -1;
+    int         kept = 0;
+    get_camera_base(base, sizeof(base));
+    for (int i = 0; i < n; i++)
+        if (strcmp(names[i], name) != 0 && (!add || n < REMOVED_MAX || may_have_recordings(base, names[i])))
+            memmove(names[kept++], names[i], sizeof(*names));
+    if (n >= 0 && add)
+        snprintf(names[kept++], sizeof(*names), "%s", name);
+    if (kept > REMOVED_MAX)
+        err = "Too many removed cameras still have recordings. Delete some of them on the Recordings page first.";
+    else if (n < 0 || names_save(REMOVED_FILE, names, kept) != 0)
+        err = "Cannot save the list of removed cameras.";
+    free(names);
+    return err;
+}
+
+/* Changes the list under the lock. Returns NULL, or what is wrong. */
+static const char* change_camera(const char* body, int del) {
+    char name[64], host[512], user[1024], pass[1024], codec[16], fps[16], audio[8], record[8];
+    const camera_form_t form = {
+        .name   = form_field(body, "name", name, sizeof(name)),
+        .host   = form_field(body, "host", host, sizeof(host)),
+        .user   = form_field(body, "user", user, sizeof(user)),
+        .pass   = form_field(body, "password", pass, sizeof(pass)),
+        .codec  = form_field(body, "codec", codec, sizeof(codec)),
+        .fps    = form_field(body, "fps", fps, sizeof(fps)),
+        .audio  = form_field(body, "audio", audio, sizeof(audio)),
+        .record = form_field(body, "record", record, sizeof(record)),
+    };
+    char mode[8];
+    int  adding = strcmp(form_field(body, "mode", mode, sizeof(mode)), "add") == 0;
+
+    camera_t* cams = calloc(CAMERAS_MAX + 1, sizeof(*cams));
+    if (!cams)
+        return "Out of memory.";
+    char        base[PATH_MAX];
+    const char* err = NULL;
+    int         n   = cameras_load(CAMERAS_FILE, cams, CAMERAS_MAX);
+    int         at  = n > 0 ? cameras_find(cams, n, name) : -1;
+    int         recorded = 0;
+    camera_t    cam;
+    if (n < 0)
+        err = "Cannot read the camera list.";
+    else if (at < 0 && (del || !adding))
+        err = "There is no camera with this name.";
+    else if (at >= 0 && adding)
+        err = "There is already a camera with this name.";
+    else if (del) {
+        recorded = cams[at].record;
+        memmove(&cams[at], &cams[at + 1], (size_t)(n - at) * sizeof(*cams));
+        n--;
+    } else if ((err = camera_from_form(&form, at >= 0 ? &cams[at] : NULL, &cam)) == NULL) {
+        if (adding && yaml_has_path(CONF_FILE, name))
+            err = "The configuration already has a path with this name.";
+        else if (adding && n == CAMERAS_MAX)
+            err = "The list is full.";
+        else if (cam.record && (get_camera_base(base, sizeof(base)), !base[0]))
+            err = "Choose where to record first, under Recording storage.";
+        else
+            cams[adding ? n++ : at] = cam;
+    }
+    if (!err && del) { /* before the camera goes, so its recordings are never without a path */
+        get_camera_base(base, sizeof(base));
+        if (recorded || may_have_recordings(base, name))
+            err = change_removed(name, 1);
+    }
+    if (!err && cameras_save(CAMERAS_FILE, cams, n) != 0) {
+        syslog(LOG_ERR, "cannot save %s: %s", CAMERAS_FILE, strerror(errno));
+        err = "Cannot save the camera list.";
+    }
+    if (!err && adding && change_removed(name, 0))
+        syslog(LOG_WARNING, "cannot update %s", REMOVED_FILE); /* the camera goes first anyway */
+    free(cams);
+    return err;
+}
+
+static const char* change_storage(const char* body) {
+    char           area[128], days[16], base[PATH_MAX];
+    storage_t      storage;
+    struct statvfs vfs;
+    const char*    err = storage_from_form(form_field(body, "area", area, sizeof(area)),
+                                        form_field(body, "days", days, sizeof(days)),
+                                        &storage);
+    if (err)
+        return err;
+    get_yaml_record_base(base, sizeof(base));
+    if (!*storage.area && !base[0])
+        return "Choose a disk from the list.";
+    if (*storage.area && !area_mounted(storage.area, &vfs))
+        return "This disk is not mounted.";
+    if (storage_save(STORAGE_FILE, &storage) != 0) {
+        syslog(LOG_ERR, "cannot save %s: %s", STORAGE_FILE, strerror(errno));
+        return "Cannot save the storage settings.";
+    }
+    return NULL;
+}
+
+enum change { CAMERA_SAVE, CAMERA_DELETE, STORAGE_SAVE };
+
+static void handle_camera_change(FCGX_Request* r, enum change change) {
+    char* body = read_body(r, 8191);
+    if (!body) {
+        send_error(r, "400 Bad Request", "The form did not arrive whole, or is too long. Nothing was saved.");
+        return;
+    }
+    pthread_mutex_lock(&cameras_lock);
+    const char* err = change == STORAGE_SAVE ? change_storage(body) : change_camera(body, change == CAMERA_DELETE);
+    pthread_mutex_unlock(&cameras_lock);
+    free(body);
+    if (err)
+        send_error(r, "400 Bad Request", err);
+    else
+        send_json(r, "200 OK", "{\"ok\":true}");
+}
+
+/* POST action=viewers, on=1 or 0: whether viewer accounts may use view.cgi. */
+static void handle_viewers(FCGX_Request* r) {
+    char* body = read_body(r, 64);
+    char  on[4];
+    int   ok = body && query_param(body, "on", on, sizeof(on)) && (!strcmp(on, "1") || !strcmp(on, "0"));
+    free(body);
+    if (!ok) {
+        send_error(r, "400 Bad Request", "on must be 1 or 0.");
+        return;
+    }
+    if (on[0] == '1') {
+        FILE* f = fopen(VIEWERS_FILE, "w");
+        ok      = f && fclose(f) == 0;
+    } else {
+        ok = unlink(VIEWERS_FILE) == 0 || errno == ENOENT;
+    }
+    if (ok)
+        send_json(r, "200 OK", "{\"ok\":true}");
+    else
+        send_error(r, "500 Internal Server Error", "Cannot save this.");
+}
+
+/* The variables of the cameras, one per line. -1 when the list cannot be read. */
+static int put_camera_env(FILE* out) {
+    camera_t* cams = calloc(CAMERAS_MAX, sizeof(*cams));
+    int       n    = cams ? cameras_load(CAMERAS_FILE, cams, CAMERAS_MAX) : -1;
+    char      base[PATH_MAX];
+    storage_t storage;
+    int       saved = storage_load(STORAGE_FILE, &storage);
+    get_yaml_record_base(base, sizeof(base));
+    if (n > 0)
+        cameras_print_env(out, cams, n, saved ? &storage : NULL, base[0] != '\0');
+    char (*names)[CAMERA_NAME_MAX + 1] = calloc(REMOVED_MAX, sizeof(*names));
+    int gone = names && n >= 0 ? names_load(REMOVED_FILE, names, REMOVED_MAX) : 0;
+    for (int i = 0; i < gone; i++)
+        if (cameras_find(cams, n, names[i]) < 0 && !yaml_has_path(CONF_FILE, names[i]))
+            cameras_print_removed(out, &names[i], 1, saved ? &storage : NULL, base[0] != '\0');
+    free(names);
+    free(cams);
+    return n < 0 ? -1 : 0;
+}
+
+/* The same as text, to free. */
+static char* camera_env(void) {
+    char*  text = NULL;
+    size_t len  = 0;
+    FILE*  f    = open_memstream(&text, &len);
+    if (!f)
+        return NULL;
+    pthread_mutex_lock(&cameras_lock);
+    put_camera_env(f);
+    pthread_mutex_unlock(&cameras_lock);
+    return fclose(f) == 0 ? text : (free(text), NULL);
+}
+
+/* --- Which days have recordings ------------------------------------------------- */
+
+#define RANGE_UNIT 900 /* seconds; every time zone's midnight falls on one */
+
+struct ranges {
+    long long (*items)[2];
+    size_t count, room;
+};
+
+/* When a segment starts, by its file name (2026-06-30_14-30-00-000000, with or
+ * without the time zone behind it), in the device's time. -1 without a date. */
+static long long segment_start(const char* name) {
+    struct tm t = {0};
+    int       used = 0;
+    for (; *name; name++)
+        if (sscanf(name, "%4d-%2d-%2d%*1[_T]%2d-%2d-%2d%n", &t.tm_year, &t.tm_mon, &t.tm_mday, &t.tm_hour, &t.tm_min, &t.tm_sec, &used) == 6 &&
+            t.tm_year >= 1970)
+            break;
+    if (!*name)
+        return -1;
+    t.tm_year -= 1900;
+    t.tm_mon -= 1;
+    t.tm_isdst       = -1;
+    const char* zone = name + used;
+    if ((*zone == '-' || *zone == '_') && strspn(zone + 1, "0123456789") == 6) /* microseconds */
+        zone += 7;
+    zone += *zone == '_';
+    char sign[2];
+    int  hours, minutes;
+    if (*zone == 'Z')
+        return timegm(&t);
+    if (sscanf(zone, "%1[+-]%2d%2d", sign, &hours, &minutes) == 3)
+        return timegm(&t) - (*sign == '-' ? -1 : 1) * (hours * 3600LL + minutes * 60LL);
+    return mktime(&t);
+}
+
+static int compare_ranges(const void* a, const void* b) {
+    long long x = **(const long long(*)[2])a, y = **(const long long(*)[2])b;
+    return (x > y) - (x < y);
+}
+
+/* The quarter hours a file covers, from its name to its last change. */
+static void add_range(struct ranges* list, const char* name, long long mtime) {
+    long long start = segment_start(name);
+    if (start < 0 || start > mtime || mtime - start > 2 * 86400)
+        start = mtime;
+    if (list->count == list->room) {
+        size_t room  = list->room ? list->room * 2 : 256;
+        void*  items = realloc(list->items, room * sizeof(*list->items));
+        if (!items)
+            return;
+        list->items = items;
+        list->room  = room;
+    }
+    list->items[list->count][0]   = start / RANGE_UNIT;
+    list->items[list->count++][1] = mtime / RANGE_UNIT + 1;
+}
+
+/* Sorts, and joins what touches. */
+static void join_ranges(struct ranges* list) {
+    size_t n = 0;
+    if (list->count)
+        qsort(list->items, list->count, sizeof(*list->items), compare_ranges);
+    for (size_t i = 0; i < list->count; i++) {
+        if (n && list->items[i][0] <= list->items[n - 1][1]) {
+            if (list->items[i][1] > list->items[n - 1][1])
+                list->items[n - 1][1] = list->items[i][1];
+        } else {
+            memmove(list->items[n++], list->items[i], sizeof(*list->items));
+        }
+    }
+    list->count = n;
+}
+
+/* The state of the disk in one word, and the name of the folder in it that cannot
+ * be written. No full path: viewers see it. */
+static const char* storage_state(const char* base, char* folder, size_t foldersz) {
+    struct statvfs vfs;
+    size_t         n = strlen(STORAGE_AREAS_DIR "/");
+    folder[0]        = '\0';
+    if (!base[0])
+        return "none";
+    if (strncmp(base, STORAGE_AREAS_DIR "/", n) == 0) {
+        char area[128];
+        snprintf(area, sizeof(area), "%.*s", (int)strcspn(base + n, "/"), base + n);
+        if (!area_mounted(area, &vfs))
+            return "missing";
+    } else {
+        char dir[PATH_MAX];
+        nearest_folder(base, dir, sizeof(dir));
+        if (statvfs(dir, &vfs) != 0)
+            return "missing";
+    }
+    unsigned long long free_bytes = (unsigned long long)vfs.f_bavail * vfs.f_frsize;
+    if (free_bytes < 100ULL * 1024 * 1024 || vfs.f_bavail < vfs.f_blocks / 200)
+        return "full";
+    char unwritable[PATH_MAX];
+    find_unwritable(base, unwritable, sizeof(unwritable));
+    if (!unwritable[0])
+        return "ok";
+    if (strncmp(unwritable, base, strlen(base)) == 0 && unwritable[strlen(base)] == '/')
+        snprintf(folder, foldersz, "%s", unwritable + strlen(base) + 1);
+    return "unwritable";
+}
+
+/* GET action=days[&path=<name>]: when there is something recorded, in steps of a
+ * quarter of an hour, from the files' names and times alone, so it is quick with
+ * any number of them. The timeline of a day is exact; this is for the calendar. */
+static void send_days(FCGX_Request* r, const char* query) {
+    char          base[PATH_MAX], path[512] = "", dir[PATH_MAX + 520];
+    struct ranges list = {0};
+    get_record_base(base, sizeof(base));
+    query_param(query, "path", path, sizeof(path));
+    if (path[0] == '/' || strstr(path, "..")) {
+        send_json(r, "400 Bad Request", "{\"ok\":false,\"error\":\"bad path\"}");
+        return;
+    }
+    char        folder[256];
+    const char* state = storage_state(base, folder, sizeof(folder));
+    snprintf(dir, sizeof(dir), "%s/%s", base, path);
+    DIR* d = base[0] && path[0] ? opendir(dir) : NULL;
+    for (struct dirent* e; d && (e = readdir(d));) {
+        struct stat st;
+        if (is_recording_name(e->d_name) && fstatat(dirfd(d), e->d_name, &st, 0) == 0 && S_ISREG(st.st_mode) && st.st_size > 0)
+            add_range(&list, e->d_name, st.st_mtime);
+    }
+    if (d)
+        closedir(d);
+    join_ranges(&list);
+    FCGX_FPrintF(r->out,
+                 "Content-Type: application/json\r\n"
+                 "Cache-Control: no-store\r\n\r\n"
+                 "{\"ok\":true,\"storage\":\"%s\",\"folder\":\"",
+                 state);
+    json_puts_escaped(r->out, folder);
+    FCGX_FPrintF(r->out, "\",\"unit\":%d,\"ranges\":[", RANGE_UNIT);
+    for (size_t i = 0; i < list.count; i++)
+        FCGX_FPrintF(r->out, "%s[%lld,%lld]", i ? "," : "", list.items[i][0], list.items[i][1]);
+    FCGX_FPrintF(r->out, "]}");
+    free(list.items);
+}
+
+/* --- view.cgi: what a viewer account may see ----------------------------------- */
+
+/* 1 when the request is for exactly this endpoint. The web server checks the
+ * account before it passes a request on, by the path: anything that is not
+ * exactly the path, such as view.cgi/config.cgi, gets no endpoint at all. */
+static int is_endpoint(FCGX_Request* r, const char* cgi) {
+    const char* script = FCGX_GetParam("SCRIPT_NAME", r->envp);
+    const char* uri    = FCGX_GetParam("REQUEST_URI", r->envp);
+    const char* info   = FCGX_GetParam("PATH_INFO", r->envp);
+    size_t      n      = strlen(cgi);
+    return script && strcmp(script, cgi) == 0 && uri && strncmp(uri, cgi, n) == 0 &&
+           (uri[n] == '\0' || uri[n] == '?') && (!info || !*info);
+}
+
+struct live {
+    FCGX_Request*   r;
+    const camera_t* cams;
+    int             ncams;
+    int             first;
+};
+
+static void put_live_path(const char* name, void* arg) {
+    struct live* l = arg;
+    FCGX_PutStr(l->first ? "\"" : ",\"", l->first ? 1 : 2, l->r->out);
+    json_puts_escaped(l->r->out, name);
+    FCGX_PutStr("\"", 1, l->r->out);
+    l->first = 0;
+}
+
+static void put_live_yaml_path(const char* name, void* arg) {
+    struct live* l = arg;
+    if (cameras_find(l->cams, l->ncams, name) < 0)
+        put_live_path(name, arg);
+}
+
+/* The names of the streams and where the players are; no source URL, since
+ * those hold logins. */
+static void send_live(FCGX_Request* r) {
+    static const char* const keys[] = {"rtsp", "rtspAddress", "hls", "hlsAddress", "hlsEncryption",
+                                       "webrtc", "webrtcAddress", "webrtcEncryption"};
+    camera_t* cams = calloc(CAMERAS_MAX, sizeof(*cams));
+    int       n    = 0;
+    if (cams) {
+        pthread_mutex_lock(&cameras_lock);
+        n = cameras_load(CAMERAS_FILE, cams, CAMERAS_MAX);
+        pthread_mutex_unlock(&cameras_lock);
+    }
+    struct live l = {r, cams, n < 0 ? 0 : n, 1};
+    FCGX_FPrintF(r->out,
+                 "Content-Type: application/json\r\n"
+                 "Cache-Control: no-store\r\n\r\n"
+                 "{\"ok\":true,\"settings\":{");
+    for (size_t i = 0; i < sizeof(keys) / sizeof(*keys); i++) {
+        char v[256];
+        conf_scalar(keys[i], v, sizeof(v));
+        FCGX_FPrintF(r->out, "%s\"%s\":\"", i ? "," : "", keys[i]);
+        json_puts_escaped(r->out, v);
+        FCGX_FPrintF(r->out, "\"");
+    }
+    FCGX_FPrintF(r->out, "},\"paths\":[");
+    for (int i = 0; i < l.ncams; i++)
+        put_live_path(cams[i].name, &l);
+    yaml_paths(CONF_FILE, put_live_yaml_path, &l);
+    FCGX_FPrintF(r->out, "]}");
+    free(cams);
+}
+
+static void send_streams(FCGX_Request* r) {
+    char base[PATH_MAX];
+    int  first = 1;
+    get_record_base(base, sizeof(base));
+    FCGX_FPrintF(r->out,
+                 "Content-Type: application/json\r\n"
+                 "Cache-Control: no-store\r\n\r\n[");
+    if (base[0])
+        streams_walk(r, base, "", 0, &first);
+    FCGX_FPrintF(r->out, "]");
+}
+
+/* Watching only (whep starts live video), and only these. Everything else is config.cgi's. */
+static void handle_view(FCGX_Request* r) {
+    const char* method = FCGX_GetParam("REQUEST_METHOD", r->envp);
+    const char* query  = FCGX_GetParam("QUERY_STRING", r->envp);
+    const char* user   = FCGX_GetParam("REMOTE_USER", r->envp);
+    char        action[16];
+    if (!user || !*user) /* a device that lets anyone watch without an account */
+        send_json(r, "403 Forbidden", "{\"ok\":false,\"error\":\"Log in with an account of this device.\"}");
+    else if (!viewers_allowed())
+        send_json(r, "403 Forbidden",
+                  "{\"ok\":false,\"error\":\"View-only access is off. An administrator can turn it on, on the Cameras page.\"}");
+    else if (method && strcmp(method, "POST") == 0 && query && query_param(query, "action", action, sizeof(action)) && strcmp(action, "whep") == 0) {
+        if (same_origin(r))
+            handle_whep(r, query);
+        else
+            send_json(r, "403 Forbidden", "{\"ok\":false,\"error\":\"cross-origin request rejected\"}");
+    } else if (!method || strcmp(method, "GET") != 0)
+        send_json(r, "405 Method Not Allowed", "{\"ok\":false,\"error\":\"method not allowed\"}");
+    else if (!query || !query_param(query, "action", action, sizeof(action)))
+        send_json(r, "400 Bad Request", "{\"ok\":false,\"error\":\"no action\"}");
+    else if (strcmp(action, "live") == 0)
+        send_live(r);
+    else if (strcmp(action, "streams") == 0)
+        send_streams(r);
+    else if (strcmp(action, "days") == 0)
+        send_days(r, query);
+    else if (strcmp(action, "timeline") == 0)
+        handle_timeline(r, query);
+    else if (strcmp(action, "clip") == 0)
+        handle_clip(r, query);
+    else
+        send_json(r, "403 Forbidden", "{\"ok\":false,\"error\":\"not for viewers\"}");
+}
+
 static void handle_request(FCGX_Request* r, int tid) {
     const char* method = FCGX_GetParam("REQUEST_METHOD", r->envp);
     const char* query  = FCGX_GetParam("QUERY_STRING", r->envp);
@@ -1570,6 +2559,10 @@ static void handle_request(FCGX_Request* r, int tid) {
             send_text_file(r, BAK_FILE);
         } else if (strstr(query, "action=status")) {
             send_status(r);
+        } else if (strstr(query, "action=cameras")) {
+            send_cameras(r);
+        } else if (strstr(query, "action=settings")) {
+            send_settings(r);
         } else if (strstr(query, "action=storage")) {
             char base[PATH_MAX];
             get_record_base(base, sizeof(base));
@@ -1592,6 +2585,10 @@ static void handle_request(FCGX_Request* r, int tid) {
             int first = 1;
             streams_walk(r, base, "", 0, &first);
             FCGX_FPrintF(r->out, "]");
+        } else if (strstr(query, "action=live")) {
+            send_live(r);
+        } else if (strstr(query, "action=days")) {
+            send_days(r, query);
         } else if (strstr(query, "action=timeline")) {
             handle_timeline(r, query);
         } else if (strstr(query, "action=clip")) {
@@ -1626,6 +2623,18 @@ static void handle_request(FCGX_Request* r, int tid) {
                 send_json(r,
                           "500 Internal Server Error",
                           "{\"ok\":false,\"error\":\"restart failed\"}");
+        } else if (strstr(query, "action=whep")) {
+            handle_whep(r, query);
+        } else if (strstr(query, "action=camera-save")) {
+            handle_camera_change(r, CAMERA_SAVE);
+        } else if (strstr(query, "action=camera-delete")) {
+            handle_camera_change(r, CAMERA_DELETE);
+        } else if (strstr(query, "action=viewers")) {
+            handle_viewers(r);
+        } else if (strstr(query, "action=storage-save")) {
+            handle_camera_change(r, STORAGE_SAVE);
+        } else if (strstr(query, "action=settings-save")) {
+            handle_settings_save(r, query, tid);
         } else if (strstr(query, "action=delete")) {
             char base[PATH_MAX], file[PATH_MAX];
             get_record_base(base, sizeof(base));
@@ -1674,13 +2683,26 @@ static void* request_loop(void* arg) {
         return NULL;
     }
     while (FCGX_Accept_r(&request) == 0) {
-        handle_request(&request, tid);
+        if (is_endpoint(&request, ADMIN_CGI))
+            handle_request(&request, tid);
+        else if (is_endpoint(&request, VIEW_CGI))
+            handle_view(&request);
+        else
+            send_json(&request, "404 Not Found", "{\"ok\":false,\"error\":\"no such endpoint\"}");
         FCGX_Finish_r(&request);
     }
     return NULL;
 }
 
-int main(void) {
+int main(int argc, char** argv) {
+    if (argc > 1 && strcmp(argv[1], "camera-env") == 0)
+        return put_camera_env(stdout) == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
+    if (argc > 1 && strcmp(argv[1], "record-base") == 0) { /* for the start script too */
+        char base[PATH_MAX];
+        get_record_base(base, sizeof(base));
+        return puts(base) == EOF ? EXIT_FAILURE : EXIT_SUCCESS;
+    }
+
     openlog("mediamtx_config", LOG_PID, LOG_USER);
 
     /* The MSE player aborts range fetches on every seek; that must not SIGPIPE a worker. */

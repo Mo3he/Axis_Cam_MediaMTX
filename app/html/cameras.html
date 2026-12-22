@@ -1,0 +1,348 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MediaMTX Cameras</title>
+<link rel="stylesheet" href="style.css">
+<script src="theme.js"></script>
+<style>
+  td button { margin-right: 6px; }
+  #rows td:last-child { white-space: nowrap; text-align: right; }
+  #pending, #form { display: none; }
+  #pending.open, #form.open { display: block; }
+  .fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 14px 16px; max-width: 1000px; }
+  .fields label { display: block; font-size: 12.5px; font-weight: 600; }
+  .fields input:not([type=checkbox]), .fields select { display: block; width: 100%; margin-top: 4px; font-weight: 400; }
+  .fields small { display: block; margin-top: 3px; font-size: 12px; font-weight: 400; color: var(--muted); }
+  .fields .check { align-self: center; }
+  .actions { margin-top: 14px; display: flex; gap: 8px; align-items: center; }
+</style>
+</head>
+<body>
+  <header>
+    <span class="app">MediaMTX</span>
+    <button id="theme" type="button" title="Light or dark" aria-label="Light or dark"></button>
+  </header>
+  <nav>
+    <a href="live.html">Live</a>
+    <a href="recordings.html">Recordings</a>
+    <a href="cameras.html" class="active" aria-current="page">Cameras</a>
+    <a href="settings.html">All settings</a>
+    <a href="index.html">Configuration</a>
+    <a href="https://github.com/Mo3he/Axis_Cam_MediaMTX" class="source" target="_blank" rel="noopener">Source and licenses</a>
+  </nav>
+
+  <div class="page">
+  <div class="title"><h1>Cameras</h1><span class="sub">Cameras this server pulls video from</span></div>
+
+  <div class="toolbar">
+    <button id="add" class="primary">Add camera</button>
+    <button id="reload">Refresh</button>
+    <span id="status"></span>
+  </div>
+
+  <main>
+    <div id="pending" class="notice" role="status">
+      Changes are saved. Restart MediaMTX to use them; every stream stops for a few seconds.
+      <button id="restart">Restart now</button>
+    </div>
+
+    <form id="form" class="card" autocomplete="off">
+      <h2 id="formTitle"></h2>
+      <div class="fields">
+        <label>Name
+          <input type="text" name="name" required maxlength="32" pattern="[a-z0-9]+" autocapitalize="off" spellcheck="false">
+          <small>Lowercase letters and digits. It is the stream's address: rtsp://&lt;device&gt;:8554/name</small>
+        </label>
+        <label>Address
+          <input type="text" name="host" required maxlength="260" placeholder="192.168.1.50" autocapitalize="off" spellcheck="false">
+          <small>The Axis camera's IP address or host name. 127.0.0.1 is this device.</small>
+        </label>
+        <label>User name
+          <input type="text" name="user" maxlength="128" autocomplete="off" autocapitalize="off" spellcheck="false">
+          <small>An account with view-only rights is enough.</small>
+        </label>
+        <label>Password
+          <input type="password" name="password" maxlength="255" autocomplete="new-password">
+          <small id="passHint"></small>
+        </label>
+        <label>Video codec
+          <select name="codec">
+            <option value="">Camera default</option>
+            <option value="h264">H.264</option>
+            <option value="h265">H.265</option>
+          </select>
+          <small>H.264 plays in every browser.</small>
+        </label>
+        <label>Frame rate
+          <input type="number" name="fps" min="1" max="240" placeholder="Camera default">
+          <small>Frames per second. Empty: the camera's own setting.</small>
+        </label>
+        <label class="check"><input type="checkbox" name="audio" value="1"> Audio
+          <small>Only if the camera has audio turned on.</small>
+        </label>
+        <label class="check"><input type="checkbox" name="record" value="1"> Record
+          <small>All the time, to the disk under Recording storage. Turning this off keeps what was recorded until you delete it.</small>
+        </label>
+      </div>
+      <div class="actions">
+        <button type="submit" class="primary">Save</button>
+        <button type="button" id="cancel">Cancel</button>
+        <span id="formError" class="err" role="alert"></span>
+      </div>
+    </form>
+
+    <div class="card flush">
+    <table id="table" class="rows">
+      <thead>
+        <tr><th>Name</th><th>Address</th><th>User</th><th>Video</th><th>Audio</th><th>Recording</th><th>State</th><th></th></tr>
+      </thead>
+      <tbody id="rows"></tbody>
+    </table>
+    <div class="empty" id="empty" style="display:none">No cameras yet. Click Add camera.</div>
+    </div>
+    <form id="storage" class="card" autocomplete="off">
+      <h2>Recording storage</h2>
+      <div class="fields">
+        <label>Disk
+          <select name="area"></select>
+          <small id="areaHint"></small>
+        </label>
+        <label>Keep for (days)
+          <input type="number" name="days" min="0" max="3650" required>
+          <small>Older recordings are deleted. 0 keeps them until you delete them. Recording stops when the disk is full.</small>
+        </label>
+      </div>
+      <div class="actions">
+        <button type="submit">Save storage</button>
+        <span id="storageError" class="err" role="alert"></span>
+      </div>
+    </form>
+    <form id="viewers" class="card">
+      <h2>Viewer accounts</h2>
+      <label class="check"><input type="checkbox" id="viewersOn"> Accounts with viewer rights may open
+        <a href="view.html">view.html</a>: the live list, and watching and saving every recording</label>
+      <span id="viewersError" class="err" role="alert"></span>
+    </form>
+    <div class="note">
+      Passwords are kept in a file only this app can read, and are never shown again. Cameras written in
+      <code>mediamtx.yml</code> are not listed here: change them on the Configuration page.
+    </div>
+  </main>
+  </div>
+
+  <script>
+    const statusEl = document.getElementById('status');
+    const rows = document.getElementById('rows');
+    const form = document.getElementById('form');
+    const formError = document.getElementById('formError');
+    const pending = document.getElementById('pending');
+    const addButton = document.getElementById('add');
+    const storage = document.getElementById('storage');
+    const storageError = document.getElementById('storageError');
+    let savedArea = '';
+    let storageEdited = false; // a refresh keeps what is being typed
+    let editing = null; // the camera being changed, or null when adding
+
+    function setStatus(msg, kind) {
+      statusEl.textContent = msg;
+      statusEl.className = kind || '';
+    }
+
+    async function answer(res) {
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok || !body.ok) throw new Error(body.error || 'HTTP ' + res.status);
+      return body;
+    }
+
+    const post = (action, fields) => fetch('config.cgi?action=' + action, {
+      method: 'POST',
+      body: new URLSearchParams(fields)
+    }).then(answer);
+
+    const CODECS = { h264: 'H.264', h265: 'H.265' };
+
+    function cell(tr, text, className) {
+      const td = document.createElement('td');
+      td.textContent = text;
+      td.className = className || '';
+      tr.appendChild(td);
+      return td;
+    }
+
+    function button(parent, text, onclick) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = text;
+      b.onclick = onclick;
+      parent.appendChild(b);
+    }
+
+    function stateOf(cam, waiting) {
+      if (cam.inYaml) return ['Also in mediamtx.yml: this address is used', 'err'];
+      if (cam.ready) return ['Receiving video', 'ok'];
+      if (waiting) return ['After a restart', ''];
+      return cam.ready === false ? ['No video: check the address and login', 'err'] : ['Unknown', ''];
+    }
+
+    const gb = (bytes) => (bytes / 1e9).toFixed(1) + ' GB';
+
+    function showStorage(s) {
+      if (storageEdited) return;
+      const area = storage.elements.area;
+      area.textContent = '';
+      const option = (value, text) => area.add(new Option(text, value));
+      if (s.yamlPath) option('', 'As set in mediamtx.yml');
+      else if (!s.area) option('', s.areas.length ? 'Choose a disk' : 'No disk found');
+      if (!s.yamlPath) {
+        for (const a of s.areas) option(a.name, a.name + ', ' + gb(a.free) + ' free of ' + gb(a.total));
+        if (s.area && !s.areas.some((a) => a.name === s.area)) option(s.area, s.area + ' (not found)');
+      }
+      area.value = s.yamlPath ? '' : s.area;
+      area.disabled = !!s.yamlPath;
+      // Until days are saved here, those of the configuration count.
+      storage.elements.days.value = s.saved ? s.days : s.yamlPath ? '' : 7;
+      storage.elements.days.placeholder = s.yamlPath ? 'As set in mediamtx.yml' : '';
+      savedArea = s.yamlPath ? '' : s.area;
+      document.getElementById('areaHint').textContent = s.yamlPath
+        ? 'recordPath in the configuration decides: ' + s.yamlPath
+        : 'An SD card or the disk of a recorder.';
+    }
+
+    async function load() {
+      try {
+        const list = await fetch('config.cgi?action=cameras', { cache: 'no-store' }).then(answer);
+        pending.classList.toggle('open', list.pending);
+        showStorage(list.storage);
+        document.getElementById('viewersOn').checked = list.viewers;
+        rows.textContent = '';
+        for (const cam of list.cameras) {
+          const tr = document.createElement('tr');
+          cell(tr, cam.name, 'name');
+          cell(tr, cam.host);
+          cell(tr, cam.user);
+          cell(tr, (CODECS[cam.codec] || 'Default') + (cam.fps ? ', ' + cam.fps + ' fps' : ''));
+          cell(tr, cam.audio ? 'On' : 'Off');
+          cell(tr, cam.record ? 'On' : 'Off');
+          cell(tr, ...stateOf(cam, list.pending));
+          const actions = cell(tr, '');
+          button(actions, 'Edit', () => openForm(cam));
+          button(actions, 'Remove', () => remove(cam));
+          rows.appendChild(tr);
+        }
+        document.getElementById('empty').style.display = list.cameras.length ? 'none' : 'block';
+        addButton.disabled = list.cameras.length >= list.max;
+        setStatus(list.cameras.length + ' of ' + list.max + ' cameras', 'ok');
+        return list;
+      } catch (e) {
+        setStatus('Load failed: ' + e.message, 'err');
+        return null;
+      }
+    }
+
+    function openForm(cam) {
+      editing = cam;
+      form.reset();
+      formError.textContent = '';
+      document.getElementById('formTitle').textContent = cam ? 'Edit ' + cam.name : 'Add camera';
+      document.getElementById('passHint').textContent = cam && cam.hasPassword
+        ? 'A password is saved. Leave empty to keep it; type it again if you change the address or user name.'
+        : 'Any characters.';
+      form.elements.name.readOnly = !!cam;
+      if (cam) {
+        for (const key of ['name', 'host', 'user', 'codec']) form.elements[key].value = cam[key];
+        form.elements.fps.value = cam.fps || '';
+        form.elements.audio.checked = cam.audio;
+        form.elements.record.checked = cam.record;
+      } else {
+        form.elements.codec.value = 'h264';
+      }
+      form.classList.add('open');
+      form.elements[cam ? 'host' : 'name'].focus();
+    }
+
+    function closeForm() {
+      form.classList.remove('open');
+      form.reset(); // no typed password left in the page
+      editing = null;
+    }
+
+    form.onsubmit = async (e) => {
+      e.preventDefault();
+      formError.textContent = '';
+      const fields = new FormData(form);
+      fields.set('mode', editing ? 'edit' : 'add');
+      try {
+        await post('camera-save', fields);
+        closeForm();
+        await load();
+      } catch (err) {
+        formError.textContent = err.message;
+      }
+    };
+
+    storage.oninput = () => { storageEdited = true; };
+    storage.onsubmit = async (e) => {
+      e.preventDefault();
+      storageError.textContent = '';
+      const area = storage.elements.area.value;
+      if (savedArea && area !== savedArea && !confirm('Change the disk from ' + savedArea + ' to ' + area + '? What is recorded on ' + savedArea +
+        ' stays there, but the Recordings page does not show it and it is not deleted by age anymore, until you choose ' + savedArea + ' again.')) return;
+      try {
+        await post('storage-save', { area: storage.elements.area.value, days: storage.elements.days.value });
+        storageEdited = false;
+        await load();
+      } catch (err) {
+        storageError.textContent = err.message;
+      }
+    };
+
+    async function remove(cam) {
+      if (!confirm('Remove ' + cam.name + '? What it recorded stays on the Recordings page until you delete it there. It is no longer deleted by age.')) return;
+      try {
+        await post('camera-delete', { name: cam.name });
+        if (editing && editing.name === cam.name) closeForm();
+        await load();
+      } catch (e) {
+        setStatus('Remove failed: ' + e.message, 'err');
+      }
+    }
+
+    document.getElementById('restart').onclick = async (e) => {
+      const b = e.target;
+      b.disabled = true;
+      try {
+        await post('restart', {});
+        // Cameras take a few seconds to connect.
+        for (let i = 0; i < 8; i++) {
+          setStatus('Restarting...');
+          await new Promise((r) => setTimeout(r, 1500));
+          const list = await load();
+          if (list && !list.pending && list.cameras.every((c) => c.ready)) break;
+        }
+      } catch (err) {
+        setStatus('Restart failed: ' + err.message, 'err');
+      } finally {
+        b.disabled = false;
+      }
+    };
+
+    document.getElementById('viewersOn').onchange = async (e) => {
+      const error = document.getElementById('viewersError');
+      error.textContent = '';
+      try {
+        await post('viewers', { on: e.target.checked ? '1' : '0' });
+      } catch (err) {
+        e.target.checked = !e.target.checked;
+        error.textContent = err.message;
+      }
+    };
+
+    addButton.onclick = () => openForm(null);
+    document.getElementById('cancel').onclick = closeForm;
+    document.getElementById('reload').onclick = load;
+    load();
+  </script>
+</body>
+</html>

@@ -40,11 +40,28 @@ RUN set -eux; \
     tar -xzf "$file" mediamtx; \
     chmod +x mediamtx
 
-# --- Stage 2: build the ACAP application ---
+# --- Stage 2: the list behind the All settings page, from the sources of the same version.
+FROM ubuntu:26.04 AS settings
+ARG MEDIAMTX_VERSION
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends curl ca-certificates python3 python3-yaml \
+ && rm -rf /var/lib/apt/lists/*
+WORKDIR /src
+RUN curl -fsSL -o ../src.tar.gz "https://github.com/bluenviron/mediamtx/archive/refs/tags/v$MEDIAMTX_VERSION.tar.gz" \
+ && tar -xzf ../src.tar.gz --strip-components=1
+COPY ci/settings-schema.py /tools/ci/
+COPY tests/test_settings_schema.py /tools/tests/
+COPY app/mediamtx.defaults.yml /tools/
+# Fails when the page could not show a setting of this version.
+RUN python3 /tools/tests/test_settings_schema.py \
+ && python3 /tools/ci/settings-schema.py /src /tools/mediamtx.defaults.yml /settings.json
+
+# --- Stage 3: build the ACAP application ---
 FROM $REPO/$SDK:$VERSION-$ARCH-ubuntu$UBUNTU_VERSION
 
 COPY ./app /opt/app/
 COPY --from=fetch /dl/mediamtx /opt/app/lib/mediamtx
+COPY --from=settings /settings.json /opt/app/html/settings.json
 WORKDIR /opt/app
 # Kept outside /opt/app so it never lands in the .eap. strip does not move code,
 # so this resolves addresses from a stripped-binary crash via addr2line.

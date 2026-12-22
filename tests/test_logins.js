@@ -28,6 +28,20 @@ const two = src('rtsp://u:a?@h/x') + '  b:\n    source: "rtsps://u:b?@h/x"\n';
 assert.deepStrictEqual(lines(two), [3, 5]);
 assert.deepStrictEqual(findBadLogins(fixLogins(two)), []);
 
+// An @ after the login is part of the path.
+for (const ok of ['user:pass@10.0.0.1/path?id=a@b', 'user:pass@cam.lan:554/a@b', 'u:p@[fe80::1]:554/a?b@c', 'u:p@localhost/a@b'])
+  assert.deepStrictEqual(lines(src('rtsp://' + ok)), [], ok);
+assert.strictEqual(fixLogins(src('rtsp://u:a^b@10.0.0.1/x?id=a@b')), src('rtsp://u:a%5Eb@10.0.0.1/x?id=a@b'));
+assert.strictEqual(fixLogins(src('rtsp://u:p@s^s/w@h/x')), src('rtsp://u:p@s%5Es%2Fw@h/x'));
+assert.strictEqual(fixLogins(src('rtsp://u:99999?x@h/x')), src('rtsp://u:99999%3Fx@h/x')); // no port
+
+// Two readings: pointed out, not changed.
+for (const both of ['root:2024?x@host/y', 'root:2024/x@10.0.0.1/y', 'u:p@ss/w@h/x']) {
+  const text = src('rtsp://' + both);
+  assert.deepStrictEqual(findBadLogins(text).map((b) => b.unsure), [true], both);
+  assert.strictEqual(fixLogins(text), text);
+}
+
 // No login, or not a setting.
 for (const none of ['rtsp://10.0.0.1/a?b@c', 'http://10.0.0.1:8080/a?b@c', 'publisher', 'rtsp://10.0.0.1/x'])
   assert.deepStrictEqual(lines(src(none)), [], none);
