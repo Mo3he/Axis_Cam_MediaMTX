@@ -7,7 +7,7 @@ const VIEWER = new URLSearchParams(location.search).has('view');
 
 if (VIEWER) {
   const css = document.createElement('style');
-  css.textContent = '[data-admin] { display: none !important; }';
+  css.textContent = '[data-admin], #check-update, #update-notice { display: none !important; }';
   document.head.appendChild(css);
   document.addEventListener('DOMContentLoaded', () => {
     for (const a of document.querySelectorAll('nav a[href$=".html"]:not([data-admin])')) a.setAttribute('href', a.getAttribute('href') + '?view'); // the icons go by the start of href

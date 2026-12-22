@@ -10,6 +10,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - An account with viewer rights that opens the app, or any of its pages, goes to the
   viewer pages (`view.html`) by itself. If view-only access is off, the page says so.
 - Viewer pages: the menu shows its icons again, not gray blocks.
+- The page tells when there is a newer version, with a link to it, and has a
+  *Check for updates* button. The browser asks GitHub at most once a day. Not on the
+  viewer pages.
+- The menu can be reduced to its icons, with the button at the left of the header.
 
 ## 1.23.0-1 - 2026-12-22
 

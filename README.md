@@ -96,6 +96,10 @@ The recommended way to install is to use the pre-built `.eap` file from the
 3. Select the downloaded `.eap` and install.
 4. Start the application.
 
+The settings page tells when there is a newer version. For that, the browser that
+shows the page (not the camera) asks GitHub for the newest release, at most once a day
+and when you press *Check for updates*.
+
 ## Configuration
 
 A working default configuration is installed automatically the first time the
