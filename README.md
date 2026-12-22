@@ -293,6 +293,8 @@ so live video stops for some seconds. In that case:
 - A path in `mediamtx.yml` with its own `record: yes` is only covered when its name has
   nothing but lowercase letters and digits. Any other goes on recording: the disk cannot
   be unmounted then, and without the disk it records into memory.
+  Such a path on another disk stops recording while the main disk is away, when recording
+  is only switched on in `pathDefaults`.
 - A full disk does not pause recording. MediaMTX tries again and again, and leaves empty files.
 
 A `logFile` on the disk keeps it from being unmounted, whatever the Control API is set to.
