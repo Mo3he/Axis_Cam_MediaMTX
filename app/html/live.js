@@ -230,5 +230,5 @@
   }
 
   $('reload').onclick = load;
-  load();
+  ready.then(load);
 })();

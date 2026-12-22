@@ -6,6 +6,7 @@
 <title>MediaMTX Cameras</title>
 <link rel="stylesheet" href="style.css">
 <script src="theme.js"></script>
+<script src="view.js"></script>
 <style>
   td button { margin-right: 6px; }
   #rows td:last-child { white-space: nowrap; text-align: right; }
@@ -466,7 +467,7 @@
     addButton.onclick = () => openForm(null);
     document.getElementById('cancel').onclick = closeForm;
     document.getElementById('reload').onclick = load;
-    load();
+    ready.then(load);
   </script>
 </body>
 </html>

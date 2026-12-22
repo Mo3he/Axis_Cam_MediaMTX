@@ -322,6 +322,9 @@ recordings timeline, with playback and MP4 export by time. The configuration,
 the Cameras page, the list of recorded files and deleting stay with
 administrators: the device refuses them to viewer accounts.
 
+A viewer account that opens the app's normal address, or an administrator's page, is
+sent to these pages. If this is off, the page says that an administrator can turn it on.
+
 This covers the app's pages. The streams themselves, on ports 8554, 8888 and
 8889, follow MediaMTX's own users (`authInternalUsers`), which by default let
 anyone who can reach the ports watch.

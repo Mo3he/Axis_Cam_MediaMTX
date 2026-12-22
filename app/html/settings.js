@@ -505,5 +505,5 @@
     }
   };
   window.addEventListener('beforeunload', (e) => { if (current !== saved) e.preventDefault(); });
-  start();
+  ready.then(start);
 })();

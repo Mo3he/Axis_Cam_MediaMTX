@@ -668,5 +668,5 @@
   // Today grows while one looks at it.
   setInterval(() => { if (!document.hidden && stream && day === dayKey(Date.now())) loadDay(true); }, 60e3);
 
-  loadAll(true);
+  ready.then(() => loadAll(true));
 })();

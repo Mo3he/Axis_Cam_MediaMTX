@@ -5,6 +5,12 @@ links to its full release notes on GitHub.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
+## Unreleased
+
+- An account with viewer rights that opens the app, or any of its pages, goes to the
+  viewer pages (`view.html`) by itself. If view-only access is off, the page says so.
+- Viewer pages: the menu shows its icons again, not gray blocks.
+
 ## 1.23.0-1 - 2026-12-22
 
 - Changes to the app; still upstream 1.23.0.

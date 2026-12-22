@@ -6,6 +6,7 @@
 <title>MediaMTX Configuration</title>
 <link rel="stylesheet" href="style.css">
 <script src="theme.js"></script>
+<script src="view.js"></script>
 <style>
   /* The editor fills what is left of the window. */
   .page { display: flex; flex-direction: column; height: calc(100vh - var(--header-h)); padding-bottom: 20px; }
@@ -380,7 +381,7 @@
       }
     });
 
-    load('');
+    ready.then(() => load(''));
   </script>
 </body>
 </html>
