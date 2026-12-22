@@ -9,6 +9,16 @@
 #define APPDIR "/tmp/mtx-test-app" /* made and removed by test_folders() */
 #define main mediamtx_config_main
 #include "../app/config.c"
+
+/* disks.c needs AXIS OS: here every disk is there, unless a test says no. */
+static int test_disk_away;
+int disks_start(const struct disks_hooks* hooks) { (void)hooks; return 0; }
+int disk_away(const char* path) { return test_disk_away && strncmp(path, STORAGE_AREAS_DIR "/", strlen(STORAGE_AREAS_DIR "/")) == 0; }
+int disk_mounted(const char* area, struct statvfs* vfs) {
+    char root[PATH_MAX];
+    snprintf(root, sizeof(root), STORAGE_AREAS_DIR "/%s/root", area);
+    return !test_disk_away && statvfs(root, vfs) == 0;
+}
 #undef main
 
 #include <assert.h>
@@ -658,7 +668,69 @@ static int test_endpoints(void) {
     return 0;
 }
 
+/* What MediaMTX is started with when it must not record and has no Control API. */
+static int test_no_record(void) {
+    char*  text = NULL;
+    size_t len  = 0;
+    FILE*  f    = open_memstream(&text, &len);
+    put_no_record("hall2", f);
+    put_no_record("Hall", f); /* no variable can name these */
+    put_no_record("all_others", f);
+    put_no_record("~^x", f);
+    fclose(f);
+    CHECK(strcmp(text, "MTX_PATHS_HALL2_RECORD=no\n") == 0);
+    free(text);
+    return 0;
+}
+
+/* Without its disk, the folder for recordings is in memory: "missing", whatever is there. */
+static int test_missing_disk(void) {
+    char folder[256];
+    test_disk_away = 1;
+    CHECK(strcmp(storage_state(STORAGE_AREAS_DIR "/SD_DISK/root/MediaMTX/recordings", folder, sizeof(folder)), "missing") == 0);
+    CHECK(strcmp(storage_state("/tmp", folder, sizeof(folder)), "missing") != 0);
+    test_disk_away = 0;
+    return 0;
+}
+
+/* A server that waits for a reader that has stopped reading is let go at once. */
+static void* send_until_error(void* arg) {
+    static const char part[65536];
+    while (send(*(int*)arg, part, sizeof(part), MSG_NOSIGNAL) > 0)
+        ;
+    return arg;
+}
+
+static int test_stop_answers(void) {
+    struct sockaddr_in sa  = {.sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
+    socklen_t          len = sizeof(sa);
+    int                ls  = socket(AF_INET, SOCK_STREAM, 0);
+    int                fd  = socket(AF_INET, SOCK_STREAM, 0);
+    pthread_t          thread;
+    CHECK(bind(ls, (struct sockaddr*)&sa, sizeof(sa)) == 0 && listen(ls, 1) == 0 &&
+          getsockname(ls, (struct sockaddr*)&sa, &len) == 0 && connect(fd, (struct sockaddr*)&sa, sizeof(sa)) == 0);
+    int peer = accept(ls, NULL, NULL);
+    int slot = answer_begins(fd);
+    CHECK(peer >= 0 && slot >= 0);
+    CHECK(pthread_create(&thread, NULL, send_until_error, &peer) == 0);
+    usleep(300 * 1000); /* until its send waits */
+    stop_answers();
+    struct timespec until;
+    clock_gettime(CLOCK_REALTIME, &until);
+    until.tv_sec += 3;
+    CHECK(pthread_timedjoin_np(thread, NULL, &until) == 0);
+    stop_answers(); /* called again and again until the disk is free */
+    close_answer(fd, slot);
+    CHECK(answers[slot] == 0);
+    close(peer);
+    close(ls);
+    return 0;
+}
+
 int main(void) {
+    if (test_stop_answers())     return 1;
+    if (test_no_record())        return 1;
+    if (test_missing_disk())     return 1;
     if (test_endpoints())        return 1;
     if (test_url_helpers())      return 1;
     if (test_same_origin())      return 1;

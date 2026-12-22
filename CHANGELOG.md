@@ -7,6 +7,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ## Unreleased
 
+- **An SD card or other disk can be unmounted while MediaMTX records to it.** The app
+  now lets go of the disk when AXIS OS asks for it. Before, the unmount failed, AXIS OS
+  killed MediaMTX several times, and on some devices storage stopped working until a restart.
+- Without its disk, MediaMTX no longer records into the device's memory. Live video goes
+  on, and recording starts again by itself when the disk is back. The settings stay as
+  they are.
+- When a disk is full, recording pauses until there is room, without leaving empty files.
+- The Recordings page no longer shows the device's memory as disk space when the disk is
+  missing.
+- A restart of MediaMTX takes 20 seconds at most, also when one of its commands does
+  not stop.
 - An account with viewer rights that opens the app, or any of its pages, goes to the
   viewer pages (`view.html`) by itself. If view-only access is off, the page says so.
 - Viewer pages: the menu shows its icons again, not gray blocks.

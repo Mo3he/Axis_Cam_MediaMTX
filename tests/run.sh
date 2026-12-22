@@ -20,6 +20,9 @@ trap 'rm -rf "$out"' EXIT
 "$cc" -D_GNU_SOURCE -Wall -Wextra -Werror -O1 -g -fsanitize=address,undefined \
 	tests/test_secrets.c app/secrets.c -o "$out/test_secrets"
 "$out/test_secrets"
+"$cc" -D_GNU_SOURCE -Wall -Wextra -Werror -O1 -g -fsanitize=address,undefined \
+	tests/test_recorder.c app/recorder.c -lpthread -o "$out/test_recorder"
+"$out/test_recorder"
 ruby tests/test_defaults.rb
 node tests/test_logins.js
 node tests/test_yml.js

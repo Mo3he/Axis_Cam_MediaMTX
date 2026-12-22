@@ -283,6 +283,14 @@ lists the mounted areas under `/var/spool/storage/areas/`.
 > pointing at RAM. Versions up to and including 1.20.1 shipped a default that
 > did exactly this; if you are upgrading, check the line and correct it.
 
+**When the disk is unmounted, missing or full,** recording pauses and live video
+goes on. Recording starts again by itself when the disk is back or has room; your
+settings are not changed. The app does this through MediaMTX's Control API. With
+`api: no` or `apiEncryption: yes` it restarts MediaMTX without recording instead,
+so live video stops for some seconds. In that case it only follows the disk that the
+Recordings page shows, and a path in `mediamtx.yml` with `record: yes` is only covered
+when its name has nothing but lowercase letters and digits.
+
 ### Recording format
 
 `recordFormat: fmp4` (the default) writes `.mp4` segments and is what this

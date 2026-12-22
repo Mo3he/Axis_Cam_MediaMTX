@@ -58,6 +58,7 @@
 #include <unistd.h>
 
 #include "cameras.h"
+#include "disks.h"
 #include "secrets.h"
 
 extern char** environ;
@@ -70,6 +71,7 @@ extern char** environ;
 #define DEFAULT_FILE APPDIR "/mediamtx.defaults.yml"
 #define PID_FILE     APPDIR "/mediamtx.pid"
 #define FAILS_FILE   APPDIR "/mediamtx.fails"
+#define NOREC_FILE   APPDIR "/mediamtx.norecord" /* there while MediaMTX has to start without recording */
 #define TMP_FILE     LOCALDATA "/mediamtx.yml.tmp" /* .<tid> appended per thread */
 #define BAK_FILE     LOCALDATA "/mediamtx.yml.bak"
 
@@ -89,6 +91,7 @@ extern char** environ;
 #define CHECK_MSG_MAX    2048
 
 #define RELOAD_GAP_MS 1300
+#define STOP_SECONDS  20 /* for MediaMTX to stop, before it is killed */
 
 /* The page's copy of mediamtx.yml; the editor of the whole file has no limit. */
 #define SETTINGS_MAX (1024 * 1024)
@@ -162,25 +165,48 @@ static void reset_failcount(void) {
     }
 }
 
+/* The pid the startup script recorded, or 0. */
+static pid_t mediamtx_pid(void) {
+    long  pid = 0;
+    FILE* f   = fopen(PID_FILE, "r");
+    if (!f)
+        return 0;
+    if (fscanf(f, "%ld", &pid) != 1 || pid <= 1)
+        pid = 0;
+    fclose(f);
+    return (pid_t)pid;
+}
+
+/* MediaMTX waits for its own commands (runOnInit and others) without a limit. */
+static void* end_mediamtx(void* arg) {
+    pid_t pid = (pid_t)(intptr_t)arg;
+    for (int i = 0; i < STOP_SECONDS * 10; i++) {
+        usleep(100 * 1000);
+        if (mediamtx_pid() != pid || kill(pid, 0) != 0)
+            return NULL;
+    }
+    syslog(LOG_WARNING, "MediaMTX did not stop in %d s, killing it", STOP_SECONDS);
+    kill(pid, SIGKILL);
+    return NULL;
+}
+
 /* SIGTERM the pid the startup script recorded; its supervisor loop relaunches MediaMTX. */
 static int restart_mediamtx(void) {
-    FILE* f = fopen(PID_FILE, "r");
-    if (!f)
-        return -1;
-    long pid = 0;
-    int matched = fscanf(f, "%ld", &pid);
-    fclose(f);
-    if (matched != 1 || pid <= 1)
+    pid_t pid = mediamtx_pid();
+    if (!pid)
         return -1;
     reset_failcount();
-    if (kill((pid_t)pid, SIGTERM) != 0) {
+    if (kill(pid, SIGTERM) != 0) {
         /* ESRCH: already exited (e.g. in the supervisor's backoff sleep); the
          * supervisor relaunches the current config anyway. */
         if (errno == ESRCH)
             return 0;
-        syslog(LOG_ERR, "failed to signal pid %ld: %s", pid, strerror(errno));
+        syslog(LOG_ERR, "failed to signal pid %ld: %s", (long)pid, strerror(errno));
         return -1;
     }
+    pthread_t thread;
+    if (pthread_create(&thread, NULL, end_mediamtx, (void*)(intptr_t)pid) == 0)
+        pthread_detach(thread);
     return 0;
 }
 
@@ -635,7 +661,7 @@ static int is_on(const char* value) {
  * folder that nothing records to anymore does no harm. Empty out when all is fine. */
 static void find_unwritable(const char* base, char* out, size_t outsz) {
     out[0] = '\0';
-    if (!base[0])
+    if (!base[0] || disk_away(base))
         return;
     char dir[PATH_MAX];
     nearest_folder(base, dir, sizeof(dir));
@@ -675,7 +701,8 @@ static void send_storage(FCGX_Request* r, const char* base) {
         return;
     }
     struct statvfs vfs;
-    if (statvfs(base, &vfs) != 0) {
+    /* The folder of a disk that is away can be there all the same: in memory. */
+    if (disk_away(base) || statvfs(base, &vfs) != 0) {
         send_json(r, "200 OK", "{\"ok\":false,\"error\":\"storage unavailable\"}");
         return;
     }
@@ -1038,6 +1065,10 @@ static int resolve_recording(FCGX_Request* r, const char* base,
     if (!file[0] || strstr(file, "..") || file[0] == '/') {
         send_json(r, "400 Bad Request",
                   "{\"ok\":false,\"error\":\"invalid file\"}");
+        return -1;
+    }
+    if (disk_away(base)) {
+        send_json(r, "404 Not Found", "{\"ok\":false,\"error\":\"The disk for the recordings is not there.\"}");
         return -1;
     }
     char full[PATH_MAX];
@@ -1421,9 +1452,50 @@ static int playback_connect(int port) {
     return fd;
 }
 
+#define AWAY_JSON "{\"ok\":false,\"error\":\"The disk for the recordings is not there.\"}"
+
+/* Connections to the playback server: it keeps the recording open until the
+ * browser has all of it, which can take long. */
+static pthread_mutex_t answers_lock = PTHREAD_MUTEX_INITIALIZER;
+static int             answers[NUM_WORKERS]; /* fd + 1 */
+
+static int answer_begins(int fd) {
+    int slot = -1;
+    pthread_mutex_lock(&answers_lock);
+    for (int i = 0; i < NUM_WORKERS && slot < 0; i++)
+        if (!answers[i]) {
+            answers[i] = fd + 1;
+            slot       = i;
+        }
+    pthread_mutex_unlock(&answers_lock);
+    return slot;
+}
+
+static void close_answer(int fd, int slot) {
+    pthread_mutex_lock(&answers_lock);
+    if (slot >= 0)
+        answers[slot] = 0;
+    close(fd);
+    pthread_mutex_unlock(&answers_lock);
+}
+
+/* For when the disk is about to go: MediaMTX then closes the recordings. A
+ * shutdown() alone does not reach it while its answer waits for a browser that
+ * reads slowly; connecting to "nothing" resets the connection, and keeps fd. */
+static void stop_answers(void) {
+    static const struct sockaddr nothing = {.sa_family = AF_UNSPEC};
+    pthread_mutex_lock(&answers_lock);
+    for (int i = 0; i < NUM_WORKERS; i++)
+        if (answers[i]) {
+            shutdown(answers[i] - 1, SHUT_RDWR);
+            connect(answers[i] - 1, &nothing, sizeof(nothing));
+        }
+    pthread_mutex_unlock(&answers_lock);
+}
+
 /* Passes on what a server of MediaMTX answers, and closes fd. With dlname the
- * browser saves it under that name. */
-static void pass_on_answer(FCGX_Request* r, int fd, const char* dlname) {
+ * browser saves it under that name. slot: from answer_begins(), or -1. */
+static void pass_on_answer(FCGX_Request* r, int fd, const char* dlname, int slot) {
     /* Read the response headers (and possibly the start of the body). */
     char   hdr[8192];
     size_t hlen = 0;
@@ -1440,7 +1512,7 @@ static void pass_on_answer(FCGX_Request* r, int fd, const char* dlname) {
         }
     }
     if (!body) {
-        close(fd);
+        close_answer(fd, slot);
         send_json(r, "502 Bad Gateway",
                   "{\"ok\":false,\"error\":\"bad answer from MediaMTX\"}");
         return;
@@ -1489,7 +1561,7 @@ static void pass_on_answer(FCGX_Request* r, int fd, const char* dlname) {
     FCGX_FPrintF(r->out, "\r\n");
 
     if (leftover > 0 && FCGX_PutStr(body, (int)leftover, r->out) < 0) {
-        close(fd);
+        close_answer(fd, slot);
         return; /* client went away */
     }
     char    buf[65536];
@@ -1497,13 +1569,19 @@ static void pass_on_answer(FCGX_Request* r, int fd, const char* dlname) {
     while ((n = read(fd, buf, sizeof(buf))) > 0)
         if (FCGX_PutStr(buf, (int)n, r->out) < 0)
             break;
-    close(fd);
+    close_answer(fd, slot);
 }
 
 /* Proxying keeps the playback server off the network, reuses the device's admin
  * auth and avoids CORS/mixed content. HTTP/1.0 so the response is never chunked. */
 static void proxy_playback(FCGX_Request* r, const char* upath,
                            const char* query, const char* dlname) {
+    char base[PATH_MAX];
+    get_record_base(base, sizeof(base));
+    if (disk_away(base)) {
+        send_json(r, "503 Service Unavailable", AWAY_JSON);
+        return;
+    }
     int port = playback_port();
     if (port < 0) {
         send_json(r, "200 OK",
@@ -1530,7 +1608,8 @@ static void proxy_playback(FCGX_Request* r, const char* upath,
         return;
     }
 
-    pass_on_answer(r, fd, dlname);
+    int slot = answer_begins(fd);
+    pass_on_answer(r, fd, dlname, slot);
 }
 
 /* Build a safe download filename from the (decoded) stream path and start
@@ -1658,7 +1737,7 @@ static void handle_whep(FCGX_Request* r, const char* query) {
             close(fd);
             send_error(r, "502 Bad Gateway", "MediaMTX does not answer.");
         } else {
-            pass_on_answer(r, fd, NULL);
+            pass_on_answer(r, fd, NULL, -1);
         }
     }
     atomic_fetch_sub(&starting, 1);
@@ -1738,22 +1817,24 @@ static void send_recording(FCGX_Request* r, const char* base, const char* file) 
                      ctype, length);
     }
 
-    if (fseeko(f, (off_t)start, SEEK_SET) != 0) {
-        fclose(f);
-        return;
-    }
+    fclose(f);
+
+    /* Opened again for each part: a browser that reads slowly must not keep the
+     * disk from being unmounted. */
     char buf[65536];
     long long remaining = length;
     while (remaining > 0) {
-        size_t want = remaining > (long long)sizeof(buf) ? sizeof(buf) : (size_t)remaining;
-        size_t n    = fread(buf, 1, want, f);
-        if (n == 0)
+        size_t  want = remaining > (long long)sizeof(buf) ? sizeof(buf) : (size_t)remaining;
+        int     fd   = disk_away(realfull) ? -1 : open(realfull, O_RDONLY | O_CLOEXEC);
+        ssize_t n    = fd >= 0 ? pread(fd, buf, want, (off_t)(end + 1 - remaining)) : -1;
+        if (fd >= 0)
+            close(fd);
+        if (n <= 0)
             break;
         if (FCGX_PutStr(buf, (int)n, r->out) < 0)
             break; /* client disconnected (e.g. MSE aborted the range) */
         remaining -= n;
     }
-    fclose(f);
 }
 
 /* resolve_recording() confines the path to the recordings base, same as playback. */
@@ -1984,15 +2065,6 @@ static int cameras_pending(void) {
     return newer_than_start(CAMERAS_FILE) || newer_than_start(STORAGE_FILE);
 }
 
-/* 1 when this disk is mounted: without one, its folder is in memory. */
-static int area_mounted(const char* area, struct statvfs* vfs) {
-    char        root[PATH_MAX];
-    struct stat disk, above;
-    snprintf(root, sizeof(root), STORAGE_AREAS_DIR "/%s/root", area);
-    return stat(root, &disk) == 0 && S_ISDIR(disk.st_mode) && stat(STORAGE_AREAS_DIR, &above) == 0 &&
-           disk.st_dev != above.st_dev && statvfs(root, vfs) == 0;
-}
-
 static const char* storage_state(const char* base, char* folder, size_t foldersz);
 
 static int viewers_allowed(void) {
@@ -2017,7 +2089,7 @@ static void put_storage(FCGX_Request* r) {
     for (struct dirent* e; d && (e = readdir(d));) {
         struct statvfs vfs;
         storage_t      valid;
-        if (e->d_name[0] == '.' || storage_from_form(e->d_name, "0", &valid) || !area_mounted(e->d_name, &vfs))
+        if (e->d_name[0] == '.' || storage_from_form(e->d_name, "0", &valid) || !disk_mounted(e->d_name, &vfs))
             continue;
         FCGX_FPrintF(r->out,
                      "%s{\"name\":\"%s\",\"total\":%llu,\"free\":%llu}",
@@ -2225,7 +2297,7 @@ static const char* change_storage(const char* body) {
     get_yaml_record_base(base, sizeof(base));
     if (!*storage.area && !base[0])
         return "Choose a disk from the list.";
-    if (*storage.area && !area_mounted(storage.area, &vfs))
+    if (*storage.area && !disk_mounted(storage.area, &vfs))
         return "This disk is not mounted.";
     if (storage_save(STORAGE_FILE, &storage) != 0) {
         syslog(LOG_ERR, "cannot save %s: %s", STORAGE_FILE, strerror(errno));
@@ -2274,6 +2346,16 @@ static void handle_viewers(FCGX_Request* r) {
         send_error(r, "500 Internal Server Error", "Cannot save this.");
 }
 
+/* A variable can only name a path of lowercase letters and digits. */
+static void put_no_record(const char* name, void* out) {
+    if (!*name || name[strspn(name, "abcdefghijklmnopqrstuvwxyz0123456789")])
+        return;
+    fprintf(out, "MTX_PATHS_");
+    for (; *name; name++)
+        fputc(toupper((unsigned char)*name), out);
+    fprintf(out, "_RECORD=no\n");
+}
+
 /* The variables of the cameras, one per line. -1 when the list cannot be read. */
 static int put_camera_env(FILE* out) {
     camera_t* cams = calloc(CAMERAS_MAX, sizeof(*cams));
@@ -2282,6 +2364,13 @@ static int put_camera_env(FILE* out) {
     storage_t storage;
     int       saved = storage_load(STORAGE_FILE, &storage);
     get_yaml_record_base(base, sizeof(base));
+    int no_record = access(NOREC_FILE, F_OK) == 0; /* only when the Control API cannot turn it off */
+    for (int i = 0; i < n && no_record; i++)
+        cams[i].record = 0;
+    if (no_record) {
+        fprintf(out, "MTX_PATHDEFAULTS_RECORD=no\n");
+        yaml_paths(CONF_FILE, put_no_record, out);
+    }
     if (n > 0)
         cameras_print_env(out, cams, n, saved ? &storage : NULL, base[0] != '\0');
     char (*names)[CAMERA_NAME_MAX + 1] = calloc(REMOVED_MAX, sizeof(*names));
@@ -2392,7 +2481,7 @@ static const char* storage_state(const char* base, char* folder, size_t foldersz
     if (strncmp(base, STORAGE_AREAS_DIR "/", n) == 0) {
         char area[128];
         snprintf(area, sizeof(area), "%.*s", (int)strcspn(base + n, "/"), base + n);
-        if (!area_mounted(area, &vfs))
+        if (disk_away(base) || !disk_mounted(area, &vfs))
             return "missing";
     } else {
         char dir[PATH_MAX];
@@ -2427,7 +2516,7 @@ static void send_days(FCGX_Request* r, const char* query) {
     char        folder[256];
     const char* state = storage_state(base, folder, sizeof(folder));
     snprintf(dir, sizeof(dir), "%s/%s", base, path);
-    DIR* d = base[0] && path[0] ? opendir(dir) : NULL;
+    DIR* d = base[0] && path[0] && !disk_away(base) ? opendir(dir) : NULL;
     for (struct dirent* e; d && (e = readdir(d));) {
         struct stat st;
         if (is_recording_name(e->d_name) && fstatat(dirfd(d), e->d_name, &st, 0) == 0 && S_ISREG(st.st_mode) && st.st_size > 0)
@@ -2523,7 +2612,7 @@ static void send_streams(FCGX_Request* r) {
     FCGX_FPrintF(r->out,
                  "Content-Type: application/json\r\n"
                  "Cache-Control: no-store\r\n\r\n[");
-    if (base[0])
+    if (base[0] && !disk_away(base))
         streams_walk(r, base, "", 0, &first);
     FCGX_FPrintF(r->out, "]");
 }
@@ -2592,17 +2681,11 @@ static void handle_request(FCGX_Request* r, int tid) {
                          "Content-Type: application/json\r\n"
                          "Cache-Control: no-store\r\n\r\n[");
             int first = 1;
-            list_recordings(r, base, "", 0, &first);
+            if (!disk_away(base))
+                list_recordings(r, base, "", 0, &first);
             FCGX_FPrintF(r->out, "]");
         } else if (strstr(query, "action=streams")) {
-            char base[PATH_MAX];
-            get_record_base(base, sizeof(base));
-            FCGX_FPrintF(r->out,
-                         "Content-Type: application/json\r\n"
-                         "Cache-Control: no-store\r\n\r\n[");
-            int first = 1;
-            streams_walk(r, base, "", 0, &first);
-            FCGX_FPrintF(r->out, "]");
+            send_streams(r);
         } else if (strstr(query, "action=live")) {
             send_live(r);
         } else if (strstr(query, "action=days")) {
@@ -2689,6 +2772,10 @@ static void handle_request(FCGX_Request* r, int tid) {
     }
 }
 
+static void restart_for_disks(void) {
+    restart_mediamtx();
+}
+
 static int g_sock = -1;
 
 /* One accept loop per worker thread; FCGX_Accept_r is thread-safe over a
@@ -2718,8 +2805,13 @@ int main(int argc, char** argv) {
     if (argc > 1 && strcmp(argv[1], "record-base") == 0) { /* for the start script too */
         char base[PATH_MAX];
         get_record_base(base, sizeof(base));
-        return puts(base) == EOF ? EXIT_FAILURE : EXIT_SUCCESS;
+        return puts(disk_away(base) ? "" : base) == EOF ? EXIT_FAILURE : EXIT_SUCCESS;
     }
+
+    /* AXIS OS's storage library finds the app by the name its program was started
+     * with: /usr/local/packages/<name>/package.conf. */
+    if (argc == 1 && strcmp(argv[0], APPDIR "/MediaMTX") != 0)
+        execv(APPDIR "/config.cgi", (char* const[]){APPDIR "/MediaMTX", NULL});
 
     openlog("mediamtx_config", LOG_PID, LOG_USER);
 
@@ -2747,6 +2839,11 @@ int main(int argc, char** argv) {
      * to connect; execute bits are meaningless on a socket, so drop them. */
     chmod(socket_path,
           S_IRUSR | S_IWUSR | S_IRGRP | S_IWGRP | S_IROTH | S_IWOTH);
+
+    static const char* const watch[] = {CONF_FILE, PID_FILE, NULL};
+    disks_start(&(struct disks_hooks){.api_port = api_port, .restart = restart_for_disks, .mediamtx = mediamtx_pid,
+                                      .record_base = get_record_base,
+                                      .stop_answers = stop_answers, .watch = watch, .record_off_file = NOREC_FILE});
 
     for (long tid = 1; tid < NUM_WORKERS; tid++) {
         pthread_t t;
