@@ -13,6 +13,7 @@
  *   GET  config.cgi?action=timeline&path=<name>[&start=..&end=..] -> proxies playback /list
  *   GET  config.cgi?action=clip&path=<name>&start=<RFC3339>&duration=<secs>
  *        [&format=fmp4|mp4][&download=1] -> proxies playback /get
+ *   POST config.cgi?action=whep&path=<name>     -> start live video: WebRTC offer in, answer out
  *   POST config.cgi                   -> overwrite mediamtx.yml with request body
  *   POST config.cgi?action=restart    -> restart the MediaMTX process
  *   GET  config.cgi?action=settings   -> JSON: mediamtx.yml without its secrets, and its version
@@ -95,6 +96,9 @@ extern char** environ;
 /* A player holds a worker for as long as it plays or is paused, so there are more
  * workers than clips: the rest of the app goes on answering. */
 #define NUM_WORKERS 8
+#define WHEP_MAX    3 /* videos that start at the same time; the other workers stay free */
+#define OFFER_MAX   (64 * 1024)
+#define WEBRTC_PORT_DEFAULT 8889
 #define CLIPS_MAX   5
 #define PLAYBACK_PORT_DEFAULT 9996
 
@@ -550,6 +554,8 @@ static int playback_port(void) {
 
 /* The web UI polls this after a restart to detect a crash-looping config. */
 static void json_puts_escaped(FCGX_Stream* out, const char* s);
+static void send_error(FCGX_Request* r, const char* status, const char* msg);
+static char* read_body(FCGX_Request* r, size_t max);
 static void find_unwritable(const char* base, char* out, size_t outsz);
 
 /* The folder, or as long as it is not made yet, the nearest one above it. */
@@ -1415,36 +1421,9 @@ static int playback_connect(int port) {
     return fd;
 }
 
-/* Proxying keeps the playback server off the network, reuses the device's admin
- * auth and avoids CORS/mixed content. HTTP/1.0 so the response is never chunked. */
-static void proxy_playback(FCGX_Request* r, const char* upath,
-                           const char* query, const char* dlname) {
-    int port = playback_port();
-    if (port < 0) {
-        send_json(r, "200 OK",
-                  "{\"ok\":false,\"error\":\"playback server disabled\"}");
-        return;
-    }
-    int fd = playback_connect(port);
-    if (fd < 0) {
-        send_json(r, "200 OK",
-                  "{\"ok\":false,\"error\":\"playback server unreachable\"}");
-        return;
-    }
-
-    char req[2048];
-    int m = snprintf(req, sizeof(req),
-                     "GET %s?%s HTTP/1.0\r\n"
-                     "Host: 127.0.0.1\r\n"
-                     "Connection: close\r\n\r\n",
-                     upath, query);
-    if (m < 0 || m >= (int)sizeof(req) || write_all(fd, req, (size_t)m) != 0) {
-        close(fd);
-        send_json(r, "502 Bad Gateway",
-                  "{\"ok\":false,\"error\":\"playback request failed\"}");
-        return;
-    }
-
+/* Passes on what a server of MediaMTX answers, and closes fd. With dlname the
+ * browser saves it under that name. */
+static void pass_on_answer(FCGX_Request* r, int fd, const char* dlname) {
     /* Read the response headers (and possibly the start of the body). */
     char   hdr[8192];
     size_t hlen = 0;
@@ -1463,7 +1442,7 @@ static void proxy_playback(FCGX_Request* r, const char* upath,
     if (!body) {
         close(fd);
         send_json(r, "502 Bad Gateway",
-                  "{\"ok\":false,\"error\":\"bad playback response\"}");
+                  "{\"ok\":false,\"error\":\"bad answer from MediaMTX\"}");
         return;
     }
     size_t leftover = hlen - (size_t)(body - hdr);
@@ -1519,6 +1498,39 @@ static void proxy_playback(FCGX_Request* r, const char* upath,
         if (FCGX_PutStr(buf, (int)n, r->out) < 0)
             break;
     close(fd);
+}
+
+/* Proxying keeps the playback server off the network, reuses the device's admin
+ * auth and avoids CORS/mixed content. HTTP/1.0 so the response is never chunked. */
+static void proxy_playback(FCGX_Request* r, const char* upath,
+                           const char* query, const char* dlname) {
+    int port = playback_port();
+    if (port < 0) {
+        send_json(r, "200 OK",
+                  "{\"ok\":false,\"error\":\"playback server disabled\"}");
+        return;
+    }
+    int fd = playback_connect(port);
+    if (fd < 0) {
+        send_json(r, "200 OK",
+                  "{\"ok\":false,\"error\":\"playback server unreachable\"}");
+        return;
+    }
+
+    char req[2048];
+    int m = snprintf(req, sizeof(req),
+                     "GET %s?%s HTTP/1.0\r\n"
+                     "Host: 127.0.0.1\r\n"
+                     "Connection: close\r\n\r\n",
+                     upath, query);
+    if (m < 0 || m >= (int)sizeof(req) || write_all(fd, req, (size_t)m) != 0) {
+        close(fd);
+        send_json(r, "502 Bad Gateway",
+                  "{\"ok\":false,\"error\":\"playback request failed\"}");
+        return;
+    }
+
+    pass_on_answer(r, fd, dlname);
 }
 
 /* Build a safe download filename from the (decoded) stream path and start
@@ -1597,6 +1609,60 @@ static void handle_clip(FCGX_Request* r, const char* query) {
         send_json(r, "503 Service Unavailable",
                   "{\"ok\":false,\"busy\":true,\"error\":\"Too many recordings are being watched or saved at the same time.\"}");
     atomic_fetch_sub(&clips, 1);
+}
+
+/* POST action=whep&path=<name>: starts live video in the browser. The body is the
+ * browser's WebRTC offer (SDP), the answer is MediaMTX's. Only this goes through
+ * here: the video itself goes from MediaMTX to the browser, always encrypted, so it
+ * also plays on a page that was opened over HTTPS. */
+static void handle_whep(FCGX_Request* r, const char* query) {
+    static atomic_int starting;
+    char              path[512], v[256], head[1024];
+    if (!query_param_raw(query, "path", path, sizeof(path)) || !is_safe_rawparam(path) || path[0] == '/' || strstr(path, "..")) {
+        send_error(r, "400 Bad Request", "bad path");
+        return;
+    }
+    char* offer = read_body(r, OFFER_MAX);
+    if (!offer) {
+        send_error(r, "400 Bad Request", "bad offer");
+        return;
+    }
+    conf_scalar("webrtc", v, sizeof(v));
+    int off = v[0] && !truthy(v); /* on unless turned off */
+    conf_scalar("webrtcEncryption", v, sizeof(v));
+    int encrypted = truthy(v);
+    conf_scalar("webrtcAddress", v, sizeof(v));
+    const char* colon = strrchr(v, ':');
+    long        port  = colon ? atol(colon + 1) : WEBRTC_PORT_DEFAULT;
+    if (off || encrypted || port <= 0 || port > 65535) {
+        free(offer);
+        send_error(r, "409 Conflict", off ? "WebRTC is turned off in the configuration." : "This page cannot start video while webrtcEncryption is on.");
+        return;
+    }
+    if (atomic_fetch_add(&starting, 1) >= WHEP_MAX) {
+        send_error(r, "503 Service Unavailable", "busy");
+    } else {
+        int fd = playback_connect((int)port);
+        int n  = snprintf(head,
+                         sizeof(head),
+                         "POST /%s/whep HTTP/1.0\r\n"
+                         "Host: 127.0.0.1\r\n"
+                         "Content-Type: application/sdp\r\n"
+                         "Content-Length: %zu\r\n"
+                         "Connection: close\r\n\r\n",
+                         path,
+                         strlen(offer));
+        if (fd < 0) {
+            send_error(r, "502 Bad Gateway", "MediaMTX does not answer.");
+        } else if (n < 0 || n >= (int)sizeof(head) || write_all(fd, head, (size_t)n) != 0 || write_all(fd, offer, strlen(offer)) != 0) {
+            close(fd);
+            send_error(r, "502 Bad Gateway", "MediaMTX does not answer.");
+        } else {
+            pass_on_answer(r, fd, NULL);
+        }
+    }
+    atomic_fetch_sub(&starting, 1);
+    free(offer);
 }
 
 /* Plain Range byte server: MSE issues many small Range requests, so no per-request
@@ -2444,7 +2510,7 @@ static void send_streams(FCGX_Request* r) {
     FCGX_FPrintF(r->out, "]");
 }
 
-/* Reading only, and only these. Everything else is config.cgi's. */
+/* Watching only (whep starts live video), and only these. Everything else is config.cgi's. */
 static void handle_view(FCGX_Request* r) {
     const char* method = FCGX_GetParam("REQUEST_METHOD", r->envp);
     const char* query  = FCGX_GetParam("QUERY_STRING", r->envp);
@@ -2455,7 +2521,12 @@ static void handle_view(FCGX_Request* r) {
     else if (!viewers_allowed())
         send_json(r, "403 Forbidden",
                   "{\"ok\":false,\"error\":\"View-only access is off. An administrator can turn it on, on the Cameras page.\"}");
-    else if (!method || strcmp(method, "GET") != 0)
+    else if (method && strcmp(method, "POST") == 0 && query && query_param(query, "action", action, sizeof(action)) && strcmp(action, "whep") == 0) {
+        if (same_origin(r))
+            handle_whep(r, query);
+        else
+            send_json(r, "403 Forbidden", "{\"ok\":false,\"error\":\"cross-origin request rejected\"}");
+    } else if (!method || strcmp(method, "GET") != 0)
         send_json(r, "405 Method Not Allowed", "{\"ok\":false,\"error\":\"method not allowed\"}");
     else if (!query || !query_param(query, "action", action, sizeof(action)))
         send_json(r, "400 Bad Request", "{\"ok\":false,\"error\":\"no action\"}");
@@ -2552,6 +2623,8 @@ static void handle_request(FCGX_Request* r, int tid) {
                 send_json(r,
                           "500 Internal Server Error",
                           "{\"ok\":false,\"error\":\"restart failed\"}");
+        } else if (strstr(query, "action=whep")) {
+            handle_whep(r, query);
         } else if (strstr(query, "action=camera-save")) {
             handle_camera_change(r, CAMERA_SAVE);
         } else if (strstr(query, "action=camera-delete")) {

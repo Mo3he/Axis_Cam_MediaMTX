@@ -7,6 +7,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ## Unreleased
 
+- The Live page shows the video of every camera, all at the same time, also over
+  HTTPS. It needs UDP port 8189 of the device. The links to the players stay.
 - New look for every page, closer to the camera's own web pages: a menu on the left,
   and a light and a dark theme with a button to change it.
 - New All settings page: every setting of the bundled MediaMTX version, global,

@@ -49,9 +49,9 @@ router" that routes media streams from one end to the other.
   a field of the right kind, so `mediamtx.yml` does not have to be edited by hand.
 - **View-only access:** if you turn it on, viewer accounts get the live list, the
   recordings timeline and clip export, without the configuration.
-- **Live view page:** lists the stream paths in your configuration with
-  one-click links to MediaMTX's built-in HLS and WebRTC players and copyable
-  RTSP URLs.
+- **Live view page:** shows the video of every camera and path in the
+  configuration, also over HTTPS, with links to MediaMTX's built-in HLS and
+  WebRTC players and copyable RTSP URLs.
 - **Find footage by time:** the Recordings page marks the days with recordings
   and shows a timeline of the day with its gaps. Click any moment to play from
   that exact time (stitched across files), zoom in, step from part to part, and
@@ -292,11 +292,22 @@ otherwise stay on `fmp4`.
 
 ## Viewing live streams
 
-The **Live** page (`https://<device ip>/local/MediaMTX/live.html`) lists every
-camera and path in the configuration with links to MediaMTX's built-in HLS and WebRTC
-players and a copyable RTSP URL. The players are served by MediaMTX itself on
-their own ports (8888 for HLS, 8889 for WebRTC by default), so they open in a new
-tab; make sure those ports are reachable from your browser.
+The **Live** page (`https://<device ip>/local/MediaMTX/live.html`) shows the video
+of every camera and path in the configuration. All of them that are in sight play;
+one that is scrolled away, or in a browser tab nobody looks at, stops, to spare the
+device. Each open page gets a stream of its own for every video that plays.
+
+- The video comes over WebRTC, always encrypted, so it also plays when the page is
+  opened over HTTPS. The browser must be able to reach UDP port `8189` of the
+  device. Port 8889 is not needed for it.
+- H.264 plays in every browser, H.265 only in some: the page says so when it
+  cannot play. Browsers have no AAC sound over WebRTC; other sound has a button.
+- There is no video on the page when `webrtc` is off or `webrtcEncryption` is on.
+
+Under each video are links to MediaMTX's own HLS and WebRTC players and a button
+that copies the RTSP URL. The players are served by MediaMTX itself on their own
+ports (8888 for HLS, 8889 for WebRTC by default), so they open in a new tab; make
+sure those ports are reachable from your browser.
 
 ### View-only access
 
