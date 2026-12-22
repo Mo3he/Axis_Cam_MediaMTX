@@ -4,111 +4,55 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>MediaMTX Recordings</title>
+<link rel="stylesheet" href="style.css">
+<script src="theme.js"></script>
 <style>
-  :root { color-scheme: light dark; }
-  * { box-sizing: border-box; }
-  body {
-    margin: 0;
-    font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
-    display: flex;
-    flex-direction: column;
-    height: 100vh;
-  }
-  header {
-    padding: 10px 14px;
-    border-bottom: 1px solid rgba(128,128,128,.35);
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 6px 12px;
-  }
-  header h1 { font-size: 15px; margin: 0; font-weight: 600; }
-  header .sub { font-size: 12px; opacity: .65; }
-  header nav { margin-left: auto; display: flex; flex-wrap: wrap; gap: 4px; }
-  header nav a {
-    font-size: 12.5px;
-    text-decoration: none;
-    color: inherit;
-    padding: 5px 10px;
-    border: 1px solid rgba(128,128,128,.5);
-    border-radius: 6px;
-  }
-  header nav a.active { background: rgba(128,128,128,.18); font-weight: 600; }
-  header nav a:hover { background: rgba(128,128,128,.12); }
-  [hidden] { display: none !important; }
-  input, select, button {
-    font: inherit;
-    font-size: 13px;
-    padding: 6px 10px;
-    border: 1px solid rgba(128,128,128,.5);
-    border-radius: 6px;
-    background: rgba(128,128,128,.08);
-    color: inherit;
-    max-width: 100%;
-  }
-  select option { background: Canvas; color: CanvasText; }
-  button { cursor: pointer; }
-  button:hover { background: rgba(128,128,128,.18); }
-  button:disabled { opacity: .45; cursor: default; }
-  button.primary { border-color: #2d7; background: #2d7; color: #062; font-weight: 600; }
-  button.danger { border-color: #d9534f; color: #d9534f; }
-  .ok { color: #2a9d4a; }
-  .err { color: #d9534f; }
-  main { flex: 1 1 auto; overflow: auto; padding: 12px 14px; }
-  .bar { display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; font-size: 13px; }
+  .bar { display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; }
   .bar .gap { flex: 1 1 0; }
-  #notes div { margin-top: 8px; padding: 8px 10px; border: 1px solid #e94; border-radius: 6px; font-size: 13px; }
-
-  .finder { display: grid; grid-template-columns: 250px minmax(0, 1fr); gap: 14px; margin-top: 12px; align-items: start; }
+  #storage { margin-left: auto; font-size: 12.5px; color: var(--muted); }
+  #notes div { padding: 10px 14px; margin-top: 12px; background: var(--surface); border: 1px solid var(--border); border-left: 3px solid var(--warning); border-radius: var(--radius); }
+  .finder { display: grid; grid-template-columns: 250px minmax(0, 1fr); gap: 20px; align-items: start; }
+  .watch { margin-top: 12px; }
   #calendar table { width: 100%; border-collapse: collapse; table-layout: fixed; }
-  #calendar th { font-size: 11px; font-weight: 400; opacity: .7; padding: 2px 0; text-align: center; }
+  #calendar th { font-size: 11px; font-weight: 400; color: var(--muted); padding: 2px 0; text-align: center; }
   #calendar td { padding: 1px; }
-  #calendar td button { width: 100%; padding: 6px 0; border-color: transparent; background: none; opacity: .55; }
-  #calendar td button.has { opacity: 1; font-weight: 600; background: rgba(45,125,235,.2); border-color: rgba(45,125,235,.55); }
+  #calendar td button { width: 100%; padding: 6px 0; font-weight: 400; border-color: transparent; background: none; color: var(--muted); }
+  #calendar td button.has { color: var(--text); font-weight: 600; background: color-mix(in srgb, var(--signal) 16%, var(--surface)); }
   #calendar td button.today { text-decoration: underline; }
-  #calendar td button.chosen { outline: 2px solid #2d7deb; }
+  #calendar td button.chosen { background: var(--signal); color: #fff; }
   #calendar .bar { justify-content: space-between; margin-bottom: 4px; font-weight: 600; }
-  #calendar .legend { font-size: 12px; opacity: .75; margin-top: 6px; }
-  .stage { position: relative; background: #000; border-radius: 6px; overflow: hidden; aspect-ratio: 16 / 9; max-height: 56vh; width: 100%; }
+  #calendar .legend { font-size: 12px; color: var(--muted); margin-top: 6px; }
+  .stage { position: relative; background: #000; border-radius: var(--radius); overflow: hidden; aspect-ratio: 16 / 9; max-height: 56vh; width: 100%; }
   .stage video { width: 100%; height: 100%; display: block; object-fit: contain; }
   #cover { position: absolute; inset: 0; display: flex; flex-direction: column; gap: 10px; align-items: center; justify-content: center; text-align: center; padding: 16px; color: #ddd; background: #000; font-size: 14px; }
-  #cover button { color: #ddd; border-color: #888; }
+  #cover button { color: #ddd; background: none; border-color: #888; }
   #now { font-weight: 600; font-variant-numeric: tabular-nums; }
-  .controls { margin-top: 8px; }
-
-  .timeline { margin-top: 12px; }
-  #ruler { position: relative; height: 17px; font-size: 11px; opacity: .75; overflow: hidden; margin-top: 6px; }
+  .controls { margin-top: 10px; }
+  .timeline { margin-top: 18px; }
+  #ruler { position: relative; height: 17px; font-size: 11px; color: var(--muted); overflow: hidden; margin-top: 8px; }
   #ruler span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
   #ruler span.first { transform: none; }
   #ruler span.last { transform: translateX(-100%); }
-  #track, #overview { position: relative; background: rgba(128,128,128,.13); border: 1px solid rgba(128,128,128,.4); border-radius: 6px; overflow: hidden; user-select: none; touch-action: pan-y; }
+  #track, #overview { position: relative; background: var(--surface2); border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; user-select: none; touch-action: pan-y; }
   #track { height: 46px; cursor: pointer; }
-  #track:focus-visible { outline: 2px solid #2d7deb; }
   #overview { height: 12px; margin-top: 5px; cursor: pointer; }
-  .part { position: absolute; top: 0; bottom: 0; background: #2d7deb; pointer-events: none; }
+  .part { position: absolute; top: 0; bottom: 0; background: var(--signal); pointer-events: none; }
   .tick { position: absolute; top: 0; bottom: 0; width: 1px; background: rgba(128,128,128,.4); pointer-events: none; }
   #chosen { position: absolute; top: 0; bottom: 0; background: rgba(238,153,68,.45); border: solid #e94; border-width: 0 2px; pointer-events: none; }
-  #head { position: absolute; top: 0; bottom: 0; width: 3px; margin-left: -1px; background: #d9534f; pointer-events: none; }
+  #head { position: absolute; top: 0; bottom: 0; width: 3px; margin-left: -1px; background: var(--danger); pointer-events: none; }
   #window { position: absolute; top: 0; bottom: 0; border: 2px solid currentColor; border-radius: 4px; pointer-events: none; }
-  #dayInfo { margin-top: 6px; font-size: 12.5px; opacity: .85; min-height: 18px; }
-
-  .clip { margin-top: 12px; padding: 10px 12px; border: 1px solid rgba(128,128,128,.35); border-radius: 6px; }
-  .clip label { font-size: 13px; }
-  #pieces { font-size: 13px; margin-top: 6px; }
+  #dayInfo { margin-top: 6px; font-size: 12.5px; color: var(--muted); min-height: 18px; }
+  #pieces { margin-top: 8px; color: var(--muted); }
   #pieces a { margin-left: 8px; }
-  h2 { font-size: 14px; margin: 0 0 8px; }
-  details { margin-top: 12px; border-top: 1px solid rgba(128,128,128,.3); padding-top: 10px; }
   summary { cursor: pointer; font-weight: 600; font-size: 14px; }
-  details .bar { margin: 10px 0; }
-  .scroll { overflow-x: auto; }
-  table.list { width: 100%; border-collapse: collapse; font-size: 13px; }
-  .list th, .list td { text-align: left; padding: 6px 10px 6px 0; border-bottom: 1px solid rgba(128,128,128,.2); white-space: nowrap; }
-  .list th { font-size: 12px; opacity: .8; }
+  details .bar { margin: 12px 0; }
+  .scroll { overflow-x: auto; margin-top: 8px; }
+  table.list { width: 100%; border-collapse: collapse; }
+  .list th, .list td { text-align: left; padding: 7px 12px 7px 0; border-bottom: 1px solid var(--border); white-space: nowrap; font-size: 12.5px; }
+  .list th { font-size: 11.5px; color: var(--muted); }
   .list tr.playing td { font-weight: 600; }
   .list a { margin: 0 8px; }
-  @media (max-width: 760px) {
-    body { height: auto; min-height: 100vh; }
-    main { overflow: visible; }
+  @media (max-width: 860px) {
     .finder { grid-template-columns: minmax(0, 1fr); }
     #calendar { order: 2; }
     .controls { justify-content: center; }
@@ -120,16 +64,20 @@
 </head>
 <body>
   <header>
-    <h1>MediaMTX Recordings</h1>
-    <span class="sub">Find, watch and save footage</span>
-    <nav>
-      <a href="index.html" data-admin>Configuration</a>
-      <a href="settings.html" data-admin>All settings</a>
-      <a href="cameras.html" data-admin>Cameras</a>
-      <a href="live.html">Live</a>
-      <a href="recordings.html" class="active">Recordings</a>
-    </nav>
+    <span class="app">MediaMTX</span>
+    <button id="theme" type="button" title="Light or dark" aria-label="Light or dark"></button>
   </header>
+  <nav>
+    <a href="live.html">Live</a>
+    <a href="recordings.html" class="active" aria-current="page">Recordings</a>
+    <a href="cameras.html" data-admin>Cameras</a>
+    <a href="settings.html" data-admin>All settings</a>
+    <a href="index.html" data-admin>Configuration</a>
+    <a href="https://github.com/Mo3he/Axis_Cam_MediaMTX" class="source" target="_blank" rel="noopener">Source and licenses</a>
+  </nav>
+
+  <div class="page">
+  <div class="title"><h1>Recordings</h1><span class="sub">Find, watch and save footage</span></div>
 
   <main>
     <div class="bar">
@@ -143,6 +91,7 @@
     </div>
     <div id="notes" role="status"></div>
 
+    <div class="card watch">
     <div class="finder">
       <div id="calendar">
         <div class="bar">
@@ -190,7 +139,9 @@
       <div id="dayInfo" role="status"></div>
     </div>
 
-    <div class="clip">
+    </div>
+
+    <div class="card clip">
       <h2>Save a clip</h2>
       <div class="bar">
         <label>From <input type="time" step="1" id="from"></label>
@@ -204,7 +155,7 @@
       <div id="pieces">Drag on the timeline, or type the times.</div>
     </div>
 
-    <details id="partsBox">
+    <details class="card" id="partsBox">
       <summary id="partsTitle">Parts of this day</summary>
       <div class="scroll"><table class="list">
         <thead><tr><th>Start</th><th>End</th><th>Length</th><th></th></tr></thead>
@@ -213,7 +164,7 @@
       <button id="partsMore" hidden>Show more</button>
     </details>
 
-    <details id="filesBox" data-admin>
+    <details class="card" id="filesBox" data-admin>
       <summary>Recorded files</summary>
       <div class="bar">
         <label>Camera <select id="fileStream"><option value="">All</option></select></label>
@@ -230,6 +181,7 @@
       <button id="filesMore" hidden>Show more</button>
     </details>
   </main>
+  </div>
 
   <script>const player = document.getElementById('player');</script>
   <script src="footage.js"></script>

@@ -8,6 +8,6 @@ if (VIEWER) {
   css.textContent = '[data-admin] { display: none !important; }';
   document.head.appendChild(css);
   document.addEventListener('DOMContentLoaded', () => {
-    for (const a of document.querySelectorAll('nav a:not([data-admin])')) a.search = '?view';
+    for (const a of document.querySelectorAll('nav a[href$=".html"]:not([data-admin])')) a.search = '?view';
   });
 }

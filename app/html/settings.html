@@ -4,133 +4,65 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>MediaMTX All settings</title>
+<link rel="stylesheet" href="style.css">
+<script src="theme.js"></script>
 <style>
-  :root { color-scheme: light dark; }
-  * { box-sizing: border-box; }
-  [hidden] { display: none !important; }
-  body {
-    margin: 0;
-    font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
-    display: flex;
-    flex-direction: column;
-    height: 100vh;
-  }
-  header {
-    padding: 10px 14px;
-    border-bottom: 1px solid rgba(128,128,128,.35);
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 6px 12px;
-  }
-  header h1 { font-size: 15px; margin: 0; font-weight: 600; }
-  header .sub { font-size: 12px; opacity: .65; }
-  header nav { margin-left: auto; display: flex; flex-wrap: wrap; gap: 4px; }
-  header nav a {
-    font-size: 12.5px;
-    text-decoration: none;
-    color: inherit;
-    padding: 5px 10px;
-    border: 1px solid rgba(128,128,128,.5);
-    border-radius: 6px;
-  }
-  header nav a.active { background: rgba(128,128,128,.18); font-weight: 600; }
-  header nav a:hover { background: rgba(128,128,128,.12); }
-  .toolbar {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
-    padding: 10px 14px;
-    border-bottom: 1px solid rgba(128,128,128,.35);
-    align-items: center;
-  }
-  button, a.btn {
-    font: inherit;
-    font-size: 12.5px;
-    padding: 6px 12px;
-    border: 1px solid rgba(128,128,128,.5);
-    border-radius: 6px;
-    background: rgba(128,128,128,.08);
-    cursor: pointer;
-    color: inherit;
-    text-decoration: none;
-    display: inline-block;
-  }
-  button:hover, a.btn:hover { background: rgba(128,128,128,.18); }
-  #status { margin-left: auto; font-size: 12.5px; min-height: 18px; }
-  .ok { color: #2a9d4a; }
-  .err { color: #d9534f; }
-  main { flex: 1 1 auto; overflow: auto; }
-  button.primary { border-color: #2d7; background: #2d7; color: #062; font-weight: 600; }
-  button:disabled { opacity: .5; cursor: default; }
-  button.link { border: 0; background: none; padding: 0; text-decoration: underline; }
-  input, select, textarea {
-    font: inherit;
-    font-size: 13px;
-    padding: 6px 8px;
-    border: 1px solid rgba(128,128,128,.5);
-    border-radius: 6px;
-    background: Field;
-    color: FieldText;
-    max-width: 100%;
-  }
-  input:user-invalid { border-color: #d9534f; }
-  .empty { padding: 14px; font-size: 13px; opacity: .7; }
-  .toolbar label { font-size: 12.5px; }
+  .toolbar { position: sticky; top: var(--header-h); z-index: 50; background: var(--bg); padding: 8px 0; margin: -8px 0 8px; }
   #search { flex: 1 1 200px; max-width: 360px; }
-  #notice { margin: 10px 14px 0; padding: 8px 10px; border: 1px solid #d9534f; border-radius: 6px; font-size: 13px; white-space: pre-wrap; }
-  #about { padding: 10px 14px; font-size: 13px; opacity: .8; max-width: 900px; }
-  #elsewhere { padding: 0 14px 8px; font-size: 13px; }
-  details.section { border-bottom: 1px solid rgba(128,128,128,.25); }
-  details.section > summary { padding: 10px 14px; cursor: pointer; font-weight: 600; font-size: 14px; }
-  details.section > summary small { font-weight: 400; opacity: .7; margin-left: 8px; }
-  .row {
-    display: grid;
-    grid-template-columns: minmax(0, 5fr) minmax(0, 4fr);
-    gap: 6px 24px;
-    padding: 12px 14px 12px 28px;
-    border-top: 1px solid rgba(128,128,128,.15);
-    max-width: 1200px;
-  }
-  .row.changed { box-shadow: inset 3px 0 #e94; }
-  .row h3 { margin: 0; font: 600 13px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; overflow-wrap: anywhere; }
-  .badge { font: 600 11px system-ui, sans-serif; border: 1px solid #e94; border-radius: 10px; padding: 1px 7px; margin-left: 6px; white-space: nowrap; }
-  .badge.managed { border-color: rgba(128,128,128,.7); }
-  .help { font-size: 12.5px; opacity: .8; white-space: pre-line; overflow-wrap: anywhere; margin-top: 4px; }
+  #notice { white-space: pre-wrap; }
+  #about { color: var(--muted); max-width: 900px; margin-bottom: 12px; }
+  #elsewhere { margin-bottom: 8px; }
+  details.section { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); margin-bottom: 8px; }
+  details.section > summary { display: flex; align-items: center; padding: 13px 16px; cursor: pointer; font-weight: 600; font-size: 14px; border-radius: var(--radius); }
+  details.section > summary:hover { background: var(--surface2); }
+  details.section > summary::-webkit-details-marker { display: none; }
+  details.section > summary::after { content: ""; width: 8px; height: 8px; margin: -4px 4px 0 auto; border: solid var(--muted); border-width: 0 2px 2px 0; transform: rotate(45deg); }
+  details.section[open] > summary::after { transform: rotate(225deg); margin-top: 4px; }
+  details.section > summary small { font-size: 12px; font-weight: 400; color: var(--muted); margin-left: 10px; }
+  .row { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 4fr); gap: 6px 24px; padding: 14px 16px; border-top: 1px solid var(--border); }
+  .row.changed { box-shadow: inset 3px 0 var(--warning); }
+  .row h3 { margin: 0; font: 600 13px var(--mono); overflow-wrap: anywhere; }
+  .badge { font: 500 11px system-ui, sans-serif; border: 1px solid var(--warning); border-radius: 999px; padding: 1px 9px; margin-left: 6px; white-space: nowrap; }
+  .badge.managed { border-color: var(--border); color: var(--muted); }
+  .help { font-size: 12.5px; color: var(--muted); white-space: pre-line; overflow-wrap: anywhere; margin-top: 4px; }
   .help.short { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
   .field { min-width: 0; }
   .field > input:not([type=checkbox]), .field > textarea { width: 100%; }
-  .under { font-size: 12px; opacity: .8; margin-top: 5px; overflow-wrap: anywhere; }
+  .under { font-size: 12px; color: var(--muted); margin-top: 5px; overflow-wrap: anywhere; }
+  .under.err { color: var(--danger); }
   .under button { font-size: 12px; margin-left: 6px; }
-  .choices label { display: inline-block; margin-right: 14px; font-size: 13px; }
+  .choices label { display: inline-block; margin-right: 14px; }
   .row.entries { grid-template-columns: minmax(0, 1fr); }
-  .entry { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px 12px; align-items: start; border: 1px solid rgba(128,128,128,.4); border-radius: 6px; padding: 8px 10px; margin-bottom: 8px; }
+  .entry { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px 12px; align-items: start; background: var(--surface2); border: 1px solid var(--border); border-radius: var(--radius); padding: 10px 12px; margin-bottom: 8px; }
   .entry label { display: block; font-size: 12px; font-weight: 600; min-width: 0; }
   .entry > .wide { grid-column: 1 / -1; }
   .entry > button { justify-self: start; align-self: end; }
   .entry label input:not([type=checkbox]), .entry label textarea, .entry label select { display: block; width: 100%; font-weight: 400; margin-top: 2px; }
-  .entry .title { font-size: 12px; font-weight: 600; margin-bottom: 4px; }
+  .entry .title { display: block; font-size: 12px; font-weight: 600; margin-bottom: 4px; }
   .secret { display: flex; gap: 6px; }
   .secret input { flex: 1; min-width: 0; }
-  @media (max-width: 700px) {
-    body { height: auto; min-height: 100vh; }
-    main { overflow: visible; }
-    .row { grid-template-columns: minmax(0, 1fr); padding-left: 14px; }
+  @media (max-width: 860px) {
+    .toolbar { position: static; }
+    .row { grid-template-columns: minmax(0, 1fr); }
   }
 </style>
 </head>
 <body>
   <header>
-    <h1>MediaMTX All settings</h1>
-    <span class="sub">Every setting of mediamtx.yml</span>
-    <nav>
-      <a href="index.html">Configuration</a>
-      <a href="settings.html" class="active">All settings</a>
-      <a href="cameras.html">Cameras</a>
-      <a href="live.html">Live</a>
-      <a href="recordings.html">Recordings</a>
-    </nav>
+    <span class="app">MediaMTX</span>
+    <button id="theme" type="button" title="Light or dark" aria-label="Light or dark"></button>
   </header>
+  <nav>
+    <a href="live.html">Live</a>
+    <a href="recordings.html">Recordings</a>
+    <a href="cameras.html">Cameras</a>
+    <a href="settings.html" class="active" aria-current="page">All settings</a>
+    <a href="index.html">Configuration</a>
+    <a href="https://github.com/Mo3he/Axis_Cam_MediaMTX" class="source" target="_blank" rel="noopener">Source and licenses</a>
+  </nav>
+
+  <div class="page">
+  <div class="title"><h1>All settings</h1><span class="sub">Every setting of mediamtx.yml</span></div>
 
   <div class="toolbar">
     <input type="search" id="search" placeholder="Search names and descriptions" aria-label="Search settings">
@@ -145,16 +77,16 @@
   </div>
 
   <main>
-    <div id="notice" role="alert" hidden></div>
+    <div id="notice" class="notice bad" role="alert" hidden></div>
     <div id="about"></div>
     <div id="elsewhere"></div>
     <div id="sections"></div>
-    <div id="empty" class="empty" hidden>No setting matches.</div>
+    <div id="empty" class="card empty" hidden>No setting matches.</div>
   </main>
+  </div>
 
   <script src="yml.js"></script>
   <script src="kept.js"></script>
   <script src="settings.js"></script>
-<footer style="text-align:center;font-size:12px;opacity:.7;margin:24px 0 16px">Source code and licenses: <a href="https://github.com/Mo3he/Axis_Cam_MediaMTX" target="_blank" rel="noopener" style="color:inherit">github.com/Mo3he/Axis_Cam_MediaMTX</a></footer>
 </body>
 </html>

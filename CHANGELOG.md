@@ -7,6 +7,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ## Unreleased
 
+- New look for every page, closer to the camera's own web pages: a menu on the left,
+  and a light and a dark theme with a button to change it.
 - New All settings page: every setting of the bundled MediaMTX version, global,
   for all paths and per path, with search, MediaMTX's own help text and defaults,
   a mark on what was changed and a way back. Comments in `mediamtx.yml` are kept,
