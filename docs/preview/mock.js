@@ -2,7 +2,8 @@
 // talks to a camera: config.cgi is answered in the browser with made-up data.
 // The other files in this folder are copies of app/html; refresh them by
 // re-copying and re-adding <script src="mock.js"></script> as the first script
-// in <head>. DEFAULTS_YML below is a verbatim copy of app/mediamtx.defaults.yml.
+// in <head>, and without update.js. settings.json comes from a built package
+// (html/settings.json). DEFAULTS_YML below is a verbatim copy of app/mediamtx.defaults.yml.
 (function () {
   'use strict';
 
@@ -77,7 +78,7 @@ authInternalUsers:
     ips: []
     # Permissions.
     permissions:
-      # Available actions are: publish, read, playback, api, metrics, pprof.
+      # Available actions are: publish, read, playback, api, metrics, pprof, ui.
       - action: publish
         # Paths can be set to further restrict access to a specific path.
         # An empty path means any path.
@@ -112,12 +113,6 @@ authHTTPAddress:
 # openssl s_client -connect auth_http_domain:443 </dev/null 2>/dev/null | sed -n '/BEGIN/,/END/p' > server.crt
 # openssl x509 -in server.crt -noout -fingerprint -sha256 | cut -d "=" -f2 | tr -d ':'
 authHTTPFingerprint:
-# Actions to exclude from HTTP-based authentication.
-# Format is the same as the one of user permissions.
-authHTTPExclude:
-  - action: api
-  - action: metrics
-  - action: pprof
 
 # JWT-based authentication.
 # Users have to log in through an external identity server and obtain a JWT.
@@ -143,13 +138,49 @@ authJWTJWKS:
 authJWTJWKSFingerprint:
 # name of the claim that contains permissions.
 authJWTClaimKey: mediamtx_permissions
-# Actions to exclude from JWT-based authentication.
-# Format is the same as the one of user permissions.
-authJWTExclude: []
 # Expected issuer (iss) claim in the JWT. Leave empty to skip validation.
 authJWTIssuer:
 # Expected audience (aud) claim in the JWT. Leave empty to skip validation.
 authJWTAudience:
+
+###############################################
+# Global settings -> Web UI
+
+# Enable MediaMTX's own Web UI, on https://<device ip>:8050. This is not the
+# settings page of this application and does not use the device's accounts.
+# Off here so a camera does not open port 8050 unless it is asked to. To use it,
+# set "ui" and "pprof" to true (it also needs "api" and "playback", already on)
+# and add a user with a password to authInternalUsers above: see the README.
+ui: false
+# Address of the TCP/HTTPS listener, with a fixed port. When MoQ is enabled,
+# the same address is used for the UDP/HTTP3 listener serving WebTransport at /moq.
+uiAddress: :8050
+# Paths to the TLS private key and certificate. With the default pair,
+# a self-signed certificate and key are generated if the files are missing.
+uiServerKey: auto.key
+uiServerCert: auto.crt
+# Protocol used by the UI to show live streams: moq, hls or webrtc.
+uiLiveProtocol: webrtc
+# Number of rows and columns on the "All streams" page.
+uiAllStreamsRows: 2
+uiAllStreamsCols: 2
+# MediaMTX host shown by the UI in RTSP, RTMP and SRT instructions.
+# When empty, the host is the one of the UI.
+uiHost: ""
+# Named views in the Streams menu. The name "all" is reserved.
+# Each view defaults to 2 rows and 2 columns. Each path has a name and
+# optional rows and cols spans, each defaulting to 1.
+# To add views, replace the line below with the block under it.
+uiViews: []
+#uiViews:
+#  - name: Lobby
+#    rows: 2
+#    cols: 2
+#    paths:
+#      - name: cam1
+#        rows: 1
+#        cols: 2
+#      - name: cam2
 
 ###############################################
 # Global settings -> Control API
@@ -168,9 +199,6 @@ apiEncryption: false
 apiServerKey: server.key
 # Path to the server certificate.
 apiServerCert: server.crt
-# Allowed CORS origins.
-# Supports wildcards: ['http://*.example.com']
-apiAllowOrigins: ["*"]
 # IPs or CIDRs of proxies placed before the HTTP server.
 # These proxies can use the X-Forwarded-For header to set the real IP of clients,
 # and the X-Forwarded-Proto header to set the original protocol.
@@ -192,9 +220,6 @@ metricsEncryption: false
 metricsServerKey: server.key
 # Path to the server certificate.
 metricsServerCert: server.crt
-# Allowed CORS origins.
-# Supports wildcards: ['http://*.example.com']
-metricsAllowOrigins: ["*"]
 # IPs or CIDRs of proxies placed before the HTTP server.
 # These proxies can use the X-Forwarded-For header to set the real IP of clients,
 # and the X-Forwarded-Proto header to set the original protocol.
@@ -216,9 +241,6 @@ pprofEncryption: false
 pprofServerKey: server.key
 # Path to the server certificate.
 pprofServerCert: server.crt
-# Allowed CORS origins.
-# Supports wildcards: ['http://*.example.com']
-pprofAllowOrigins: ["*"]
 # IPs or CIDRs of proxies placed before the HTTP server.
 # These proxies can use the X-Forwarded-For header to set the real IP of clients,
 # and the X-Forwarded-Proto header to set the original protocol.
@@ -566,6 +588,10 @@ pathDefaults:
   # forward destination. This can be:
   # * rtsp://user:pass@host:port/path -> the stream is forwarded to another RTSP server
   # * rtsps://user:pass@host:port/path -> the stream is forwarded to another RTSP server with RTSPS
+  # * rtsp+http://user:pass@host:port/path -> the stream is forwarded to another RTSP server, with HTTP tunneling
+  # * rtsps+http://user:pass@host:port/path -> the stream is forwarded to another RTSP server, with HTTPS tunneling
+  # * rtsp+ws://user:pass@host:port/path -> the stream is forwarded to another RTSP server, with WebSocket tunneling
+  # * rtsps+ws://user:pass@host:port/path -> the stream is forwarded to another RTSP server, with secure WebSocket tunneling
   # * rtmp://user:pass@host:port/path#streamKey -> the stream is forwarded to another RTMP server
   # * rtmps://user:pass@host:port/path#streamKey -> the stream is forwarded to another RTMP server with RTMPS
   # * srt://host:port?streamid=streamid -> the stream is forwarded to another SRT server
@@ -861,33 +887,44 @@ paths:
 `;
 
   // ----- Configuration -------------------------------------------------------
-  // The "current" config is the bundled default with recording to the SD card
-  // switched on and two example paths added.
+  // The "current" config is the bundled default with one camera added; two more are
+  // on the Cameras page. Recordings go to the SD card.
 
   const SAMPLE_PATHS =
-    '  camera:\n' +
-    '    source: rtsp://viewer:password@127.0.0.1/axis-media/media.amp?videocodec=h264&resolution=1920x1080\n' +
-    '    record: yes\n' +
     '  front_door:\n' +
-    '    source: rtsp://viewer:password@192.168.1.50/axis-media/media.amp?videocodec=h264&resolution=1280x720\n' +
-    '    record: yes\n' +
+    '    source: rtsp://viewer:password@192.0.2.50/axis-media/media.amp?videocodec=h264&resolution=1280x720\n' +
+    '    record: true\n' +
     '\n';
 
   function sampleConfig() {
     return DEFAULTS_YML
-      .replace('  #recordPath: /var/spool/storage/areas/SD_DISK/',
-               '  recordPath: /var/spool/storage/areas/SD_DISK/')
       .replace('  recordDeleteAfter: 1d', '  recordDeleteAfter: 7d')
       .replace('  # Settings under path "all_others"', SAMPLE_PATHS + '  # Settings under path "all_others"');
   }
 
-  // Edits survive navigation between the three pages within the tab only.
+  // As the app does it: the All settings and Cameras pages get no passwords.
+  const HIDDEN = '********';
+  const hide = (t) => t.replaceAll(':password@', ':' + HIDDEN + '@');
+  const unhide = (t) => t.replaceAll(':' + HIDDEN + '@', ':password@');
+
+  // Edits survive navigation between the pages within the tab only.
   const store = {
     get(k) { try { return sessionStorage.getItem('mtxPreview.' + k); } catch (e) { return null; } },
     set(k, v) { try { sessionStorage.setItem('mtxPreview.' + k, v); } catch (e) { /* memory only */ } },
   };
   let config = store.get('config') ?? sampleConfig();
   let backup = store.get('backup');
+
+  // The Cameras page.
+  const camera = (name, host, codec, fps, record) =>
+    ({ name, host, user: 'viewer', hasPassword: true, codec, fps, audio: false, record, inYaml: false, ready: true });
+  const cams = JSON.parse(store.get('cams') || 'null') || {
+    list: [camera('entrance', '192.0.2.51', 'h264', 15, true), camera('parking', '192.0.2.52', 'h264', 0, true)],
+    pending: false, viewers: false, area: 'SD_DISK', days: 7,
+  };
+  const keepCams = () => store.set('cams', JSON.stringify(cams));
+  const yamlPaths = () => (config.split(/^paths:/m)[1] || '').split('\n')
+    .map((l) => (/^ {2}([^\s#:][^:]*):/.exec(l) || [])[1]).filter((n) => n && n !== 'all_others');
 
   // ----- Recordings ----------------------------------------------------------
 
@@ -900,7 +937,7 @@ paths:
   // front door camera being off overnight, and a restart a few hours ago.
   const gap = now - 3 * HOUR;
   const STREAMS = {
-    camera: { bitrate: 1.6e6, spans: [
+    entrance: { bitrate: 1.6e6, spans: [
       [at(-3, 14, 12), at(-2, 3, 5)],
       [at(-2, 5, 47), gap],
       [gap + 14 * 60e3, now],
@@ -977,6 +1014,7 @@ paths:
     const q = url.searchParams;
     const action = q.get('action') || '';
     await new Promise((r) => setTimeout(r, 120)); // feel like a network round-trip
+    if (url.pathname.startsWith('/axis-cgi/')) return text('root\nroot admin operator viewer\n');
     if (method === 'GET') {
       switch (action) {
         case '': return text(config);
@@ -986,12 +1024,26 @@ paths:
         case 'storage': return json(storage());
         case 'recordings': return json(segments);
         case 'streams': return json(Object.keys(STREAMS));
+        case 'settings': return json({ ok: true, version: 'preview', text: hide(config) });
+        case 'cameras': return json({ ok: true, max: 32, pending: cams.pending, viewers: cams.viewers,
+          storage: { saved: true, area: cams.area, days: cams.days, yamlPath: '',
+                     areas: [{ name: 'SD_DISK', total: storage().total, free: storage().free }] },
+          cameras: cams.list, yaml: Object.fromEntries(yamlPaths().map((n) => [n, n === 'front_door'])) });
+        case 'live': return json({ ok: true, settings: { rtsp: 'true', rtspAddress: ':8554', hls: 'true', hlsAddress: ':8888',
+          hlsEncryption: 'false', webrtc: 'true', webrtcAddress: ':8889', webrtcEncryption: 'false' },
+          paths: [...cams.list.map((c) => c.name), ...yamlPaths(), 'all_others'] });
+        case 'days': {
+          const st = STREAMS[q.get('path')];
+          return json({ ok: true, storage: 'ok', folder: '', unit: 900,
+            ranges: st ? st.spans.map(([a, b]) => [Math.floor(a / 900e3), Math.floor(b / 900e3) + 1]) : [] });
+        }
         case 'timeline': return json(timeline(q.get('path'), q.get('start'), q.get('end')));
         case 'fragidx': return json({ ok: false, error: 'playback is not available in the preview' });
         default: return json({ ok: false, error: 'not available in the preview' }, 404);
       }
     }
     if (method === 'POST') {
+      if (action === 'restart') { cams.pending = false; cams.list.forEach((c) => { c.ready = true; }); keepCams(); }
       if (action === 'restart') return json({ ok: true, action: 'restart' });
       if (action === 'delete') {
         const file = q.get('file');
@@ -1005,7 +1057,24 @@ paths:
         } catch (e) { /* memory only */ }
         return json({ ok: true, action: 'delete' });
       }
-      if (action === '') {
+      if (action === 'whep') return json({ ok: false, error: 'Preview: live video needs a camera running the app.' }, 503);
+      const form = body instanceof URLSearchParams ? body : new URLSearchParams();
+      if (action === 'camera-save') {
+        const old = cams.list.find((c) => c.name === form.get('name'));
+        if (form.get('mode') === 'add' && (old || yamlPaths().includes(form.get('name'))))
+          return json({ ok: false, error: 'There is already a camera with this name.' }, 400);
+        const cam = Object.assign(old || { inYaml: false }, camera(form.get('name'), form.get('host'), form.get('codec'),
+          Number(form.get('fps')) || 0, form.has('record')), { user: form.get('user'), audio: form.has('audio'), ready: false });
+        if (!old) cams.list.push(cam);
+        cams.pending = true;
+        keepCams();
+        return json({ ok: true });
+      }
+      if (action === 'camera-delete') { cams.list = cams.list.filter((c) => c.name !== form.get('name')); cams.pending = true; keepCams(); return json({ ok: true }); }
+      if (action === 'viewers') { cams.viewers = form.get('on') === '1'; keepCams(); return json({ ok: true }); }
+      if (action === 'storage-save') { cams.area = form.get('area'); cams.days = Number(form.get('days')); keepCams(); return json({ ok: true }); }
+      if (action === '' || action === 'settings-save') {
+        if (action) body = unhide(body);
         backup = config;
         config = typeof body === 'string' ? body : '';
         store.set('backup', backup);
@@ -1017,7 +1086,7 @@ paths:
   }
 
   function isBackend(u) {
-    return /(^|\/)config\.cgi$/.test(u.pathname) || u.pathname.startsWith('/axis-cgi/');
+    return /(^|\/)(config|view)\.cgi$/.test(u.pathname) || u.pathname.startsWith('/axis-cgi/');
   }
 
   const realFetch = window.fetch.bind(window);
@@ -1050,7 +1119,7 @@ paths:
     get() { return mediaSrc.get.call(this); },
     set(v) {
       if (/config\.cgi/.test(String(v))) {
-        notice(/action=clip/.test(v) ? 'tlMsg' : 'status',
+        notice('status',
                'Preview: video playback needs a camera running the app.');
         return;
       }
@@ -1077,22 +1146,21 @@ paths:
              p2(d.getHours()) + ':' + p2(d.getMinutes()) + ':' + p2(d.getSeconds());
     };
     const lines = [
-      [0, 'INF MediaMTX v1.21.3'],
+      [0, 'INF MediaMTX v1.23.0'],
       [0, 'INF configuration loaded from /usr/local/packages/MediaMTX/localdata/mediamtx.yml'],
-      [0, 'INF [path camera] [RTSP source] started'],
+      [0, 'INF [path entrance] [RTSP source] started'],
       [0, 'INF [path front_door] [RTSP source] started'],
       [0, 'INF [RTSP] listener opened on :8554 (TCP), :8000 (UDP/RTP), :8001 (UDP/RTCP)'],
-      [0, 'INF [RTMP] listener opened on :1935'],
       [0, 'INF [HLS] listener opened on :8888'],
       [0, 'INF [WebRTC] listener opened on :8889 (HTTP), :8189 (ICE/UDP)'],
       [0, 'INF [playback] listener opened on 127.0.0.1:9996'],
       [0, 'INF [API] listener opened on :9997'],
-      [1, 'INF [path camera] [RTSP source] ready: 1 track (H264)'],
-      [1, 'INF [path camera] [recorder] recording 1 track (H264)'],
+      [1, 'INF [path entrance] [RTSP source] ready: 1 track (H264)'],
+      [1, 'INF [path entrance] [recorder] recording 1 track (H264)'],
       [1, 'INF [path front_door] [RTSP source] ready: 1 track (H264)'],
       [1, 'INF [path front_door] [recorder] recording 1 track (H264)'],
-      [212, 'INF [HLS] [muxer camera] created automatically'],
-      [213, 'INF [HLS] [muxer camera] is converting into HLS, 1 track (H264)'],
+      [212, 'INF [HLS] [muxer entrance] created automatically'],
+      [213, 'INF [HLS] [muxer entrance] is converting into HLS, 1 track (H264)'],
     ];
     const esc = (s) => s.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
     return '<!DOCTYPE html><meta charset="utf-8"><style>:root{color-scheme:light dark}' +
@@ -1109,7 +1177,7 @@ paths:
     try { u = new URL(a.getAttribute('href'), location.href); } catch (err) { return; }
     if (isBackend(u)) {
       e.preventDefault();
-      notice(/action=clip/.test(u.search) ? 'tlMsg' : 'status',
+      notice('status',
              'Preview: downloads need a camera running the app.');
     } else if (u.port && u.port !== location.port && u.hostname === location.hostname) {
       e.preventDefault();

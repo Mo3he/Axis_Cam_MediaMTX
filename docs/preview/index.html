@@ -3,72 +3,28 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<script src="mock.js"></script>
 <title>MediaMTX Configuration</title>
+<link rel="stylesheet" href="style.css">
+<script src="mock.js"></script>
+<script src="theme.js"></script>
+<script src="menu.js"></script>
+<script src="view.js"></script>
 <style>
-  :root { color-scheme: light dark; }
-  * { box-sizing: border-box; }
-  body {
-    margin: 0;
-    font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
-    display: flex;
-    flex-direction: column;
-    height: 100vh;
-  }
-  header {
-    padding: 10px 14px;
-    border-bottom: 1px solid rgba(128,128,128,.35);
-    display: flex;
-    align-items: center;
-    gap: 12px;
-  }
-  header h1 { font-size: 15px; margin: 0; font-weight: 600; }
-  header .sub { font-size: 12px; opacity: .65; }
-  header nav { margin-left: auto; display: flex; gap: 4px; }
-  header nav a {
-    font-size: 12.5px;
-    text-decoration: none;
-    color: inherit;
-    padding: 5px 10px;
-    border: 1px solid rgba(128,128,128,.5);
-    border-radius: 6px;
-  }
-  header nav a.active { background: rgba(128,128,128,.18); font-weight: 600; }
-  header nav a:hover { background: rgba(128,128,128,.12); }
-  .toolbar {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
-    padding: 10px 14px;
-    border-bottom: 1px solid rgba(128,128,128,.35);
-    align-items: center;
-  }
-  button {
-    font: inherit;
-    padding: 6px 12px;
-    border: 1px solid rgba(128,128,128,.5);
-    border-radius: 6px;
-    background: rgba(128,128,128,.08);
-    cursor: pointer;
-  }
-  button:hover { background: rgba(128,128,128,.18); }
-  button.primary { border-color: #2d7; background: #2d7; color: #062; font-weight: 600; }
-  button.warn { border-color: #e94; }
-  button:disabled { opacity: .5; cursor: default; }
-  #status {
-    margin-left: auto;
-    font-size: 12.5px;
-    min-height: 18px;
-  }
-  .ok { color: #2a9d4a; }
-  .err { color: #d9534f; }
-
+  /* The editor fills what is left of the window. */
+  .page { display: flex; flex-direction: column; height: calc(100vh - var(--header-h)); padding-bottom: 20px; }
+  #loginWarn, #checkError { display: none; }
+  #loginWarn.open, #checkError.open { display: block; }
+  #checkError { font: 12px/1.4 var(--mono); white-space: pre-wrap; max-height: 30vh; overflow: auto; }
   /* --- Editor --- */
   .editorWrap {
     flex: 1 1 auto;
+    min-height: 240px;
     display: flex;
     overflow: hidden;
     position: relative;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
     font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
     font-size: 12.5px;
     line-height: 1.5;
@@ -106,12 +62,9 @@
   #editor {
     background: transparent;
     color: transparent;
-    caret-color: #111;
+    caret-color: var(--text);
     resize: none;
     outline: none;
-  }
-  @media (prefers-color-scheme: dark) {
-    #editor { caret-color: #eee; }
   }
   #editor::selection { background: rgba(80,140,255,.35); }
   /* token colors (tuned for light + dark) */
@@ -123,43 +76,47 @@
   .c-false{ color: #dc2626; }
   .c-num  { color: #b45309; }
   .c-str  { color: #0891b2; }
-  @media (prefers-color-scheme: dark) {
-    .c-key  { color: #6ea8ff; }
-    .c-dash { color: #c995ff; }
-    .c-true { color: #4ade80; }
-    .c-false{ color: #f87171; }
-    .c-num  { color: #fbbf24; }
-    .c-str  { color: #38d6e6; }
-  }
-  #logWrap {
-    border-top: 1px solid rgba(128,128,128,.35);
-    display: none;
-  }
+  [data-theme="dark"] .c-key  { color: #6ea8ff; }
+  [data-theme="dark"] .c-dash { color: #c995ff; }
+  [data-theme="dark"] .c-true { color: #4ade80; }
+  [data-theme="dark"] .c-false{ color: #f87171; }
+  [data-theme="dark"] .c-num  { color: #fbbf24; }
+  [data-theme="dark"] .c-str  { color: #38d6e6; }
+  #logWrap { display: none; margin-top: 12px; }
   #logWrap.open { display: block; }
-  #log { width: 100%; height: 220px; border: 0; }
+  #log { width: 100%; height: 220px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
 </style>
 </head>
 <body>
   <header>
-    <h1>MediaMTX Configuration</h1>
-    <span class="sub">Editing mediamtx.yml</span>
-    <nav>
-      <a href="index.html" class="active">Configuration</a>
-      <a href="live.html">Live</a>
-      <a href="recordings.html">Recordings</a>
-    </nav>
+    <span class="app">MediaMTX</span>
+    <button id="theme" type="button" title="Light or dark" aria-label="Light or dark"></button>
   </header>
+  <nav>
+    <a href="live.html">Live</a>
+    <a href="recordings.html">Recordings</a>
+    <a href="cameras.html">Cameras</a>
+    <a href="settings.html">All settings</a>
+    <a href="index.html" class="active" aria-current="page">Configuration</a>
+    <a href="https://github.com/Mo3he/Axis_Cam_MediaMTX" class="source" target="_blank" rel="noopener">Source and licenses</a>
+  </nav>
+
+  <main class="page">
+  <div class="title"><h1>Configuration</h1><span class="sub">Editing mediamtx.yml</span></div>
 
   <div class="toolbar">
     <button id="reload">Reload</button>
-    <button id="save" class="primary">Save</button>
+    <button id="save">Save</button>
     <button id="saveRestart" class="primary">Save &amp; Restart</button>
-    <button id="restart" class="warn">Restart</button>
+    <button id="restart">Restart</button>
     <button id="defaults">Load defaults</button>
     <button id="backup">Load backup</button>
     <button id="toggleLog">Show log</button>
     <span id="status"></span>
   </div>
+
+  <div id="loginWarn" class="notice bad" role="status"><span></span><button id="encodeLogins">Encode them</button></div>
+  <div id="checkError" class="notice bad" role="alert"></div>
 
   <div class="editorWrap">
     <div id="gutter">1</div>
@@ -174,7 +131,9 @@
   <div id="logWrap">
     <iframe id="log" title="System log"></iframe>
   </div>
+  </main>
 
+  <script src="logins.js"></script>
   <script>
     const editor = document.getElementById('editor');
     const highlight = document.getElementById('highlight');
@@ -183,6 +142,8 @@
     const buttons = document.querySelectorAll('button');
     const logWrap = document.getElementById('logWrap');
     const logFrame = document.getElementById('log');
+    const loginWarn = document.getElementById('loginWarn');
+    const checkError = document.getElementById('checkError');
 
     function escapeHtml(s) {
       return s.replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
@@ -234,12 +195,34 @@
       for (let i = 1; i <= lines.length; i++) g += i + '\n';
       gutter.textContent = g;
       syncScroll();
+      warnLogins();
+      showCheckError('');
     }
 
     function syncScroll() {
       highlight.scrollTop = editor.scrollTop;
       highlight.scrollLeft = editor.scrollLeft;
       gutter.scrollTop = editor.scrollTop;
+    }
+
+    // MediaMTX only says "not a valid URL" for these, without the line.
+    function warnLogins() {
+      const bad = Logins.findBadLogins(editor.value);
+      loginWarn.classList.toggle('open', bad.length > 0);
+      if (!bad.length) return;
+      const where = (list) => list.map((b) => 'line ' + b.line + ' (' +
+        b.chars.map((c) => c === ' ' ? 'space' : c).join(' ') + ')').join(', ');
+      const sure = bad.filter((b) => !b.unsure), unsure = bad.filter((b) => b.unsure);
+      loginWarn.firstElementChild.textContent = [
+        sure.length ? 'A user name or password in a URL has characters that must be percent-encoded: ' + where(sure) + '.' : '',
+        unsure.length ? 'If these characters belong to a password, percent-encode them yourself: ' + where(unsure) + '.' : ''
+      ].join(' ').trim();
+      document.getElementById('encodeLogins').hidden = !sure.length;
+    }
+
+    function showCheckError(msg) {
+      checkError.textContent = msg;
+      checkError.classList.toggle('open', !!msg);
     }
 
     function setStatus(msg, kind) {
@@ -281,7 +264,15 @@
           headers: { 'Content-Type': 'text/plain' },
           body: editor.value
         });
-        if (!res.ok) throw new Error('HTTP ' + res.status);
+        if (!res.ok) {
+          const answer = await res.json().catch(() => ({}));
+          if (answer.invalid) {
+            showCheckError(answer.error);
+            throw new Error('MediaMTX refuses this configuration; the saved one is unchanged');
+          }
+          throw new Error(answer.error || 'HTTP ' + res.status);
+        }
+        showCheckError('');
         setStatus('Saved', 'ok');
         return true;
       } catch (e) {
@@ -327,6 +318,12 @@
             return;
           }
           if (st.running && i >= 1) {
+            if (st.recordUnwritable) {
+              setStatus('MediaMTX restarted, but cannot record: ' + st.recordUnwritable +
+                        ' was created by an earlier install of this app, which this install may not ' +
+                        'write to. Format the card, or point recordPath at a new folder.', 'err');
+              return;
+            }
             setStatus('MediaMTX restarted and running', 'ok');
             return;
           }
@@ -355,6 +352,12 @@
       if (open) refreshLog();
     };
 
+    document.getElementById('encodeLogins').onclick = () => {
+      editor.value = Logins.fixLogins(editor.value);
+      render();
+      setStatus('Encoded (not yet saved)', 'ok');
+    };
+
     // Tab inserts spaces so YAML indentation stays intact.
     editor.addEventListener('input', render);
     editor.addEventListener('scroll', syncScroll);
@@ -380,7 +383,7 @@
       }
     });
 
-    load('');
+    ready.then(() => load(''));
   </script>
 </body>
 </html>

@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MediaMTX All settings</title>
+<link rel="stylesheet" href="style.css">
+<script src="mock.js"></script>
+<script src="theme.js"></script>
+<script src="menu.js"></script>
+<script src="view.js"></script>
+<style>
+  .toolbar { position: sticky; top: var(--header-h); z-index: 50; background: var(--bg); padding: 8px 0; margin: -8px 0 8px; }
+  #search { flex: 1 1 200px; max-width: 360px; }
+  #notice { white-space: pre-wrap; }
+  #about { color: var(--muted); max-width: 900px; margin-bottom: 12px; }
+  #elsewhere { margin-bottom: 8px; }
+  details.section { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); margin-bottom: 8px; }
+  details.section > summary { display: flex; align-items: center; padding: 13px 16px; cursor: pointer; font-weight: 600; font-size: 14px; border-radius: var(--radius); }
+  details.section > summary:hover { background: var(--surface2); }
+  details.section > summary::-webkit-details-marker { display: none; }
+  details.section > summary::after { content: ""; width: 8px; height: 8px; margin: -4px 4px 0 auto; border: solid var(--muted); border-width: 0 2px 2px 0; transform: rotate(45deg); }
+  details.section[open] > summary::after { transform: rotate(225deg); margin-top: 4px; }
+  details.section > summary small { font-size: 12px; font-weight: 400; color: var(--muted); margin-left: 10px; }
+  .row { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 4fr); gap: 6px 24px; padding: 14px 16px; border-top: 1px solid var(--border); }
+  .row.changed { box-shadow: inset 3px 0 var(--warning); }
+  .row h3 { margin: 0; font: 600 13px var(--mono); overflow-wrap: anywhere; }
+  .badge { font: 500 11px system-ui, sans-serif; border: 1px solid var(--warning); border-radius: 999px; padding: 1px 9px; margin-left: 6px; white-space: nowrap; }
+  .badge.managed { border-color: var(--border); color: var(--muted); }
+  .help { font-size: 12.5px; color: var(--muted); white-space: pre-line; overflow-wrap: anywhere; margin-top: 4px; }
+  .help.short { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+  .field { min-width: 0; }
+  .field > input:not([type=checkbox]), .field > textarea { width: 100%; }
+  .under { font-size: 12px; color: var(--muted); margin-top: 5px; overflow-wrap: anywhere; }
+  .under.err { color: var(--danger); }
+  .under button { font-size: 12px; margin-left: 6px; }
+  .choices label { display: inline-block; margin-right: 14px; }
+  .row.entries { grid-template-columns: minmax(0, 1fr); }
+  .entry { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px 12px; align-items: start; background: var(--surface2); border: 1px solid var(--border); border-radius: var(--radius); padding: 10px 12px; margin-bottom: 8px; }
+  .entry label { display: block; font-size: 12px; font-weight: 600; min-width: 0; }
+  .entry > .wide { grid-column: 1 / -1; }
+  .entry > button { justify-self: start; align-self: end; }
+  .entry label input:not([type=checkbox]), .entry label textarea, .entry label select { display: block; width: 100%; font-weight: 400; margin-top: 2px; }
+  .entry .title { display: block; font-size: 12px; font-weight: 600; margin-bottom: 4px; }
+  .secret { display: flex; gap: 6px; }
+  .secret input { flex: 1; min-width: 0; }
+  @media (max-width: 860px) {
+    .toolbar { position: static; }
+    .row { grid-template-columns: minmax(0, 1fr); }
+  }
+</style>
+</head>
+<body>
+  <header>
+    <span class="app">MediaMTX</span>
+    <button id="theme" type="button" title="Light or dark" aria-label="Light or dark"></button>
+  </header>
+  <nav>
+    <a href="live.html">Live</a>
+    <a href="recordings.html">Recordings</a>
+    <a href="cameras.html">Cameras</a>
+    <a href="settings.html" class="active" aria-current="page">All settings</a>
+    <a href="index.html">Configuration</a>
+    <a href="https://github.com/Mo3he/Axis_Cam_MediaMTX" class="source" target="_blank" rel="noopener">Source and licenses</a>
+  </nav>
+
+  <div class="page">
+  <div class="title"><h1>All settings</h1><span class="sub">Every setting of mediamtx.yml</span></div>
+
+  <div class="toolbar">
+    <input type="search" id="search" placeholder="Search names and descriptions" aria-label="Search settings">
+    <label>For <select id="scope"></select></label>
+    <button id="addPath">Add path</button>
+    <button id="removePath">Remove path</button>
+    <label><input type="checkbox" id="onlyChanged"> Only changed</label>
+    <button id="save" class="primary" disabled>Save</button>
+    <button id="discard" disabled>Discard</button>
+    <button id="restart">Restart MediaMTX</button>
+    <span id="status" role="status"></span>
+  </div>
+
+  <main>
+    <div id="notice" class="notice bad" role="alert" hidden></div>
+    <div id="about"></div>
+    <div id="elsewhere"></div>
+    <div id="sections"></div>
+    <div id="empty" class="card empty" hidden>No setting matches.</div>
+  </main>
+  </div>
+
+  <script src="yml.js"></script>
+  <script src="kept.js"></script>
+  <script src="settings.js"></script>
+</body>
+</html>

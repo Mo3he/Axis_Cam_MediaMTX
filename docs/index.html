@@ -297,7 +297,7 @@
     </div>
   </nav>
   <header class="hero">
-    <div class="kicker"><span class="k">MediaMTX for Axis &middot; ACAP</span><span class="pill">Stable</span><span class="pill">Easy setup</span><span class="pill ver" id="heroVer">v1.21.4 &middot; Updated 16 Nov 2026</span></div>
+    <div class="kicker"><span class="k">MediaMTX for Axis &middot; ACAP</span><span class="pill">Stable</span><span class="pill">Easy setup</span><span class="pill ver" id="heroVer">Latest release on GitHub</span></div>
     <h1>Turn your Axis device into a <span>media server</span></h1>
     <p>Watch the device in any browser, share its stream with the software you already use, and record to the SD card with a timeline you can scrub. All from the device itself.</p>
       <p class="devices">Works on Axis devices with video, such as cameras, encoders and video door stations.</p>
@@ -355,7 +355,7 @@
             <div class="node"><div><strong>MP4 clips</strong><span>Export any time range from the recordings page</span></div></div>
           </div>
         </div>
-        <p class="flow-note">Out of the box no stream is set up yet. The settings page includes ready-made examples: uncomment the one for this device, enter a device account, and save.</p>
+        <p class="flow-note">Out of the box no stream is set up yet. Add this device, or another camera on the network, on the Cameras page with its address and a device account.</p>
       </div>
     </section>
 
@@ -369,7 +369,9 @@
         <div class="preview-tabs" role="tablist" aria-label="Preview pages">
           <button type="button" role="tab" aria-selected="true" data-src="preview/recordings.html" data-url="https://192.168.0.90/local/MediaMTX/recordings.html" data-title="MediaMTX recordings timeline preview with sample data">Recordings</button>
           <button type="button" role="tab" aria-selected="false" data-src="preview/live.html" data-url="https://192.168.0.90/local/MediaMTX/live.html" data-title="MediaMTX live streams preview with sample data">Live streams</button>
-          <button type="button" role="tab" aria-selected="false" data-src="preview/index.html" data-url="https://192.168.0.90/local/MediaMTX/index.html" data-title="MediaMTX settings editor preview with sample data">Settings</button>
+          <button type="button" role="tab" aria-selected="false" data-src="preview/cameras.html" data-url="https://192.168.0.90/local/MediaMTX/cameras.html" data-title="MediaMTX cameras page preview with sample data">Cameras</button>
+          <button type="button" role="tab" aria-selected="false" data-src="preview/settings.html" data-url="https://192.168.0.90/local/MediaMTX/settings.html" data-title="MediaMTX settings preview with sample data">All settings</button>
+          <button type="button" role="tab" aria-selected="false" data-src="preview/index.html" data-url="https://192.168.0.90/local/MediaMTX/index.html" data-title="MediaMTX configuration editor preview with sample data">Configuration</button>
         </div>
         <div class="browser">
           <div class="browser-bar">
@@ -471,7 +473,7 @@
       <a href="https://buymeacoffee.com/mo3he" target="_blank" rel="noopener">Buy Me a Coffee</a>
       <a href="https://github.com/bluenviron/mediamtx" target="_blank" rel="noopener">MediaMTX</a>
     </div>
-    <p>&copy; Mo3he &middot; BSD 3-Clause License</p>
+    <p>&copy; Weston Blieden &middot; BSD 3-Clause License</p>
     <p class="fine">MediaMTX is developed by the bluenviron project and redistributed under the MIT License. Axis and AXIS OS are trademarks of Axis Communications AB. This is an independent project, not affiliated with or endorsed by Axis Communications AB or the MediaMTX project.</p>
   </footer>
 
@@ -500,7 +502,7 @@
       var url = document.getElementById('previewUrl');
       var full = document.getElementById('previewFull');
       var tabs = document.querySelectorAll('.preview-tabs button');
-      var previewSrcs = ["preview/recordings.html", "preview/live.html", "preview/index.html"];
+      var previewSrcs = ["preview/recordings.html", "preview/live.html", "preview/cameras.html", "preview/settings.html", "preview/index.html"];
       for (var t = 0; t < tabs.length && t < previewSrcs.length; t++) {
         tabs[t].addEventListener('click', (function (src) {
           return function () {
