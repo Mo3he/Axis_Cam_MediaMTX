@@ -20,9 +20,18 @@ if [ ! -f "$CONF" ]; then
 fi
 
 # Start the configuration web backend (FastCGI), reachable at
-# /local/MediaMTX/config.cgi via the device web server.
+# /local/MediaMTX/config.cgi via the device web server. It also stops recording
+# while the disk is away, so it is started again if it ever ends; MediaMTX then
+# reads its settings again, as recording may have been off.
+rm -f "$APPDIR/mediamtx.norecord"
 if [ -x "$APPDIR/config.cgi" ]; then
-	"$APPDIR/config.cgi" &
+	(while true; do
+		"$APPDIR/config.cgi"
+		echo 'The web backend ended, starting it again'
+		sleep 2
+		rm -f "$APPDIR/mediamtx.norecord"
+		kill "$(cat "$APPDIR/mediamtx.pid")" 2>/dev/null
+	done) &
 fi
 
 echo 'Service Started'
@@ -72,7 +81,7 @@ while true; do
 		# Cameras from the Cameras page, logins included: as variables of
 		# MediaMTX alone, so they are in no other process and in no log.
 		while IFS= read -r var; do
-			case "$var" in MTX_PATHS_*=*) export "${var?}" ;; esac
+			case "$var" in MTX_PATHS_*=* | MTX_PATHDEFAULTS_RECORD=*) export "${var?}" ;; esac
 		done <<-EOF
 			$("$APPDIR/config.cgi" camera-env)
 		EOF

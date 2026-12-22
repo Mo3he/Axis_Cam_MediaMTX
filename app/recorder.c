@@ -173,13 +173,13 @@ int recorder_update(int port, recorder_must_stop must_stop, void* arg) {
             int known = off_find(name);
             int stop  = must_stop(folder, arg);
             if (strncmp(record, "true", 4) == 0 && stop) {
+                /* Noted first: MediaMTX may do it and answer too late. */
+                if (known < 0 && off_add(name) != 0)
+                    syslog(LOG_ERR, "out of memory: recording of %s stays off until MediaMTX restarts", name);
                 if (set_record(port, name, 0) != 0)
                     failed = 1;
-                else {
+                else
                     stopped++;
-                    if (known < 0 && off_add(name) != 0)
-                        syslog(LOG_ERR, "out of memory: recording of %s stays off until MediaMTX restarts", name);
-                }
             } else if (known >= 0 && !stop) {
                 if (strncmp(record, "false", 5) == 0 && set_record(port, name, 1) != 0)
                     failed = 1;

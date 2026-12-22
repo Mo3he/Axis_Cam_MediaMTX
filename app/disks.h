@@ -21,6 +21,8 @@
 
 #define STORAGE_AREA_NAME_MAX 63
 
+_Static_assert(sizeof(off_t) == 8, "build every file with -D_FILE_OFFSET_BITS=64");
+
 struct disks_hooks {
     int (*api_port)(void);         /* the Control API on this device, or -1 */
     void (*restart)(void);         /* restarts MediaMTX */
@@ -40,7 +42,8 @@ int disk_mounted(const char* area, struct statvfs* vfs);
 /* The disk a path is on, such as SD_DISK. 0 when it is on none. */
 int disk_of_path(const char* path, char* area, size_t areasz);
 
-/* 1 when the path is on a disk that is not there, or is about to go. */
+/* 1 when the path is on a disk that is not there or is about to go, or in a
+ * folder of its area that is in memory. */
 int disk_away(const char* path);
 
 #endif

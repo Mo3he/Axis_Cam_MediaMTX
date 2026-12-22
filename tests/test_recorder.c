@@ -20,7 +20,7 @@ static struct {
     {"live", "live", "/var/spool/storage/areas/SD_DISK/root/recordings/%path/%Y", 0},
     {"~^dyn\\\\d+$", "%7E%5Edyn%5Cd%2B%24", "/mnt/other/%path/%Y", 1},
 };
-static int patches, refuse, listener;
+static int patches, refuse, late, listener;
 
 static void* serve(void* arg) {
     (void)arg;
@@ -44,6 +44,10 @@ static void* serve(void* arg) {
                     patches++;
                 }
             n = sprintf(out, "{\"status\":\"ok\"}");
+        }
+        if (late && strncmp(req, "PATCH", 5) == 0) {
+            memset(req, 0, sizeof(req));
+            continue; /* done, but the answer does not come */
         }
         dprintf(fd, "HTTP/1.0 %s\r\nContent-Length: %d\r\n\r\n%.*s", ok ? "200 OK" : "401 Unauthorized", n, n, out);
         memset(req, 0, sizeof(req));
@@ -94,6 +98,12 @@ int main(void) {
     refuse = 0;
     assert(recorder_update(-1, stop_on_card, &away) == -1);
     away = 0;
+    assert(recorder_update(port, stop_on_card, &away) == 0 && paths[0].record);
+
+    /* MediaMTX does it, but the answer is lost: recording goes on again all the same. */
+    away = 1, late = 1;
+    assert(recorder_update(port, stop_on_card, &away) == -1 && !paths[0].record);
+    away = 0, late = 0;
     assert(recorder_update(port, stop_on_card, &away) == 0 && paths[0].record);
 
     /* A name with characters that have to be encoded. */

@@ -13,7 +13,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - Without its disk, MediaMTX no longer records into the device's memory. Live video goes
   on, and recording starts again by itself when the disk is back. The settings stay as
   they are.
-- When a disk is full, recording pauses until there is room, without leaving empty files.
+- When a disk is full, recording pauses until there is room, without leaving empty files
+  (not with the Control API off).
+- If the app's web backend ever ends, it is started again.
 - The Recordings page no longer shows the device's memory as disk space when the disk is
   missing.
 - A restart of MediaMTX takes 20 seconds at most, also when one of its commands does

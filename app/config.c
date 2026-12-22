@@ -28,7 +28,6 @@
  */
 
 #define _GNU_SOURCE /* pipe2 */
-#define _FILE_OFFSET_BITS 64
 
 #include <arpa/inet.h>
 #include <ctype.h>
@@ -1234,8 +1233,20 @@ static int is_recording_name(const char* name) {
            (len > 3 && strcasecmp(name + len - 3, ".ts") == 0);
 }
 
+static void json_write_escaped(FILE* out, const char* s) {
+    for (; *s; s++) {
+        unsigned char c = (unsigned char)*s;
+        if (c == '"' || c == '\\')
+            fprintf(out, "\\%c", c);
+        else if (c < 0x20)
+            fprintf(out, "\\u%04x", c);
+        else
+            fputc(c, out);
+    }
+}
+
 /* Recursively emit JSON objects for every recorded segment under base/rel. */
-static void list_recordings(FCGX_Request* r, const char* base, const char* rel,
+static void list_recordings(FILE* out, const char* base, const char* rel,
                             int depth, int* first) {
     if (depth > 8)
         return;
@@ -1263,13 +1274,13 @@ static void list_recordings(FCGX_Request* r, const char* base, const char* rel,
         if (stat(full, &st) != 0)
             continue;
         if (S_ISDIR(st.st_mode)) {
-            list_recordings(r, base, childrel, depth + 1, first);
+            list_recordings(out, base, childrel, depth + 1, first);
         } else if (S_ISREG(st.st_mode)) {
             if (!is_recording_name(e->d_name))
                 continue;
-            FCGX_FPrintF(r->out, "%s{\"path\":\"", *first ? "" : ",");
-            json_puts_escaped(r->out, childrel);
-            FCGX_FPrintF(r->out,
+            fprintf(out, "%s{\"path\":\"", *first ? "" : ",");
+            json_write_escaped(out, childrel);
+            fprintf(out,
                          "\",\"size\":%lld,\"mtime\":%lld}",
                          (long long)st.st_size, (long long)st.st_mtime);
             *first = 0;
@@ -1280,7 +1291,7 @@ static void list_recordings(FCGX_Request* r, const char* base, const char* rel,
 
 /* Directories that directly contain segments are the stream names under the
  * default recordPath layout; recursive because %path may contain slashes. */
-static void streams_walk(FCGX_Request* r, const char* base, const char* rel,
+static void streams_walk(FILE* out, const char* base, const char* rel,
                          int depth, int* first) {
     if (depth > 8)
         return;
@@ -1304,9 +1315,9 @@ static void streams_walk(FCGX_Request* r, const char* base, const char* rel,
         }
     }
     if (has_seg && rel[0]) {
-        FCGX_FPrintF(r->out, "%s\"", *first ? "" : ",");
-        json_puts_escaped(r->out, rel);
-        FCGX_FPrintF(r->out, "\"");
+        fprintf(out, "%s\"", *first ? "" : ",");
+        json_write_escaped(out, rel);
+        fprintf(out, "\"");
         *first = 0;
         closedir(d);
         return;
@@ -1324,9 +1335,38 @@ static void streams_walk(FCGX_Request* r, const char* base, const char* rel,
         snprintf(full, sizeof(full), "%s/%s", base, childrel);
         struct stat st;
         if (stat(full, &st) == 0 && S_ISDIR(st.st_mode))
-            streams_walk(r, base, childrel, depth + 1, first);
+            streams_walk(out, base, childrel, depth + 1, first);
     }
     closedir(d);
+}
+
+/* The list that walk() writes, as JSON. It is made in memory first: a browser that
+ * reads slowly must not keep a folder on the disk open. */
+static void send_list(FCGX_Request* r, void (*walk)(FILE*, const char*, const char*, int, int*)) {
+    char   base[PATH_MAX];
+    char*  text  = NULL;
+    size_t len   = 0;
+    int    first = 1;
+    FILE*  f     = open_memstream(&text, &len);
+    get_record_base(base, sizeof(base));
+    if (f && base[0] && !disk_away(base))
+        walk(f, base, "", 0, &first);
+    if (!f || fclose(f) != 0) {
+        free(text);
+        send_json(r, "500 Internal Server Error", "{\"ok\":false,\"error\":\"out of memory\"}");
+        return;
+    }
+    FCGX_FPrintF(r->out,
+                 "Content-Type: application/json\r\n"
+                 "Cache-Control: no-store\r\n\r\n[");
+    for (size_t sent = 0; sent < len;) {
+        size_t part = len - sent < 65536 ? len - sent : 65536;
+        if (FCGX_PutStr(text + sent, (int)part, r->out) < 0)
+            break;
+        sent += part;
+    }
+    FCGX_FPrintF(r->out, "]");
+    free(text);
 }
 
 static int hexval(int c) {
@@ -2606,15 +2646,7 @@ static void send_live(FCGX_Request* r) {
 }
 
 static void send_streams(FCGX_Request* r) {
-    char base[PATH_MAX];
-    int  first = 1;
-    get_record_base(base, sizeof(base));
-    FCGX_FPrintF(r->out,
-                 "Content-Type: application/json\r\n"
-                 "Cache-Control: no-store\r\n\r\n[");
-    if (base[0] && !disk_away(base))
-        streams_walk(r, base, "", 0, &first);
-    FCGX_FPrintF(r->out, "]");
+    send_list(r, streams_walk);
 }
 
 /* Watching only (whep starts live video), and only these. Everything else is config.cgi's. */
@@ -2675,15 +2707,7 @@ static void handle_request(FCGX_Request* r, int tid) {
             get_record_base(base, sizeof(base));
             send_storage(r, base);
         } else if (strstr(query, "action=recordings")) {
-            char base[PATH_MAX];
-            get_record_base(base, sizeof(base));
-            FCGX_FPrintF(r->out,
-                         "Content-Type: application/json\r\n"
-                         "Cache-Control: no-store\r\n\r\n[");
-            int first = 1;
-            if (!disk_away(base))
-                list_recordings(r, base, "", 0, &first);
-            FCGX_FPrintF(r->out, "]");
+            send_list(r, list_recordings);
         } else if (strstr(query, "action=streams")) {
             send_streams(r);
         } else if (strstr(query, "action=live")) {

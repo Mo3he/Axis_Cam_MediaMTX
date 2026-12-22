@@ -30,6 +30,7 @@
 #define RESTART_MS  5000 /* and then MediaMTX is restarted without recording */
 #define SILENT_MS   10000 /* the Control API does not answer: MediaMTX may still be starting */
 #define KILL_MS     7000 /* or killed, when it does not stop */
+#define UP_MS       1500 /* started again, it has opened its files after this */
 #define FULL_BYTES  (2ull * 1024 * 1024) /* full: a file that cannot be written stays behind empty */
 #define ROOM_BYTES  (4ull * 1024 * 1024)
 #define HOLDERS_MAX 32
@@ -91,10 +92,31 @@ int disk_of_path(const char* path, char* area, size_t areasz) {
     return 0;
 }
 
+/* 1 for a folder next to "root" in an area that is not mounted: it is in memory,
+ * also while the disk is there. The recordPath of versions up to 1.20.0 was one. */
+static int beside_disk(const char* path) {
+    static const char tops[][40] = {STORAGE_AREAS_DIR "/", "/var/volatile/spool/storage/areas/"};
+    for (size_t i = 0; i < G_N_ELEMENTS(tops); i++) {
+        size_t      n = strlen(tops[i]);
+        char        folder[256];
+        struct stat st, above;
+        if (strncmp(path, tops[i], n) != 0)
+            continue;
+        size_t area = strcspn(path + n, "/");
+        size_t name = path[n + area] ? strcspn(path + n + area + 1, "/") : 0;
+        if (name == 0 || (name == 4 && strncmp(path + n + area + 1, "root", 4) == 0))
+            return 0;
+        snprintf(folder, sizeof(folder), "%.*s", (int)(n + area + 1 + name), path);
+        return stat(folder, &st) != 0 || stat(STORAGE_AREAS_DIR, &above) != 0 || st.st_dev == above.st_dev;
+    }
+    return 0;
+}
+
 int disk_away(const char* path) {
     char           area[STORAGE_AREA_NAME_MAX + 1];
     struct statvfs vfs;
-    return disk_of_path(path, area, sizeof(area)) && (leaving_change(area, 0) || !disk_mounted(area, &vfs));
+    return disk_of_path(path, area, sizeof(area)) &&
+           (leaving_change(area, 0) || !disk_mounted(area, &vfs) || beside_disk(path));
 }
 
 /* --- MediaMTX ------------------------------------------------------------------- */
@@ -112,15 +134,13 @@ static gboolean must_stop_now(const char* area, gboolean stopped) {
     struct statvfs vfs;
     if (leaving_change(area, 0) || !disk_mounted(area, &vfs))
         return TRUE;
+    if (vfs.f_blocks == 0)
+        return FALSE; /* a network share that does not tell its size */
     guint64 room = (guint64)vfs.f_bavail * vfs.f_frsize;
     return room < (stopped ? ROOM_BYTES : FULL_BYTES);
 }
 
-static int must_stop(const char* record_path, void* arg) {
-    char area[STORAGE_AREA_NAME_MAX + 1];
-    (void)arg;
-    if (!disk_of_path(record_path, area, sizeof(area)))
-        return 0;
+static gboolean follow(const char* area) {
     for (int i = 0; i < target_count; i++)
         if (strcmp(targets[i].area, area) == 0)
             return targets[i].stop;
@@ -130,6 +150,12 @@ static int must_stop(const char* record_path, void* arg) {
         targets[target_count++].stop = stop;
     }
     return stop;
+}
+
+static int must_stop(const char* record_path, void* arg) {
+    char area[STORAGE_AREA_NAME_MAX + 1];
+    (void)arg;
+    return disk_of_path(record_path, area, sizeof(area)) && (follow(area) || beside_disk(record_path));
 }
 
 static gint64 now_ms(void) {
@@ -177,12 +203,55 @@ static void clear_memory(const char* area) {
     nftw(root, remove_entry, 16, FTW_DEPTH | FTW_PHYS | FTW_MOUNT);
 }
 
+static gboolean without_recording; /* MediaMTX was started again without it */
+static pid_t    restarted_pid;     /* the process that was told to stop for that */
+
 /* For when the Control API does not do it. */
 static void restart_without_recording(void) {
     FILE* f = fopen(hooks.record_off_file, "w");
     if (f)
         fclose(f);
     syslog(LOG_WARNING, "restarting MediaMTX without recording");
+    without_recording = TRUE;
+    restarted_pid     = hooks.mediamtx();
+    hooks.restart();
+}
+
+/* 0 while MediaMTX is down for that restart, or has only just started: what it
+ * keeps open shows only after that. */
+static gboolean is_up_again(void) {
+    static pid_t  seen;
+    static gint64 since;
+    pid_t         pid = hooks.mediamtx();
+    if (restarted_pid <= 0)
+        return TRUE;
+    if (pid <= 0 || pid == restarted_pid)
+        return FALSE;
+    if (pid != seen) {
+        seen  = pid;
+        since = now_ms();
+    }
+    if (now_ms() - since < UP_MS)
+        return FALSE;
+    restarted_pid = 0;
+    return TRUE;
+}
+
+/* A disk that was the reason for it can be recorded to again, and none is away. */
+static void record_again(void) {
+    char base[PATH_MAX];
+    hooks.record_base(base, sizeof(base));
+    if (!without_recording || disk_away(base))
+        return;
+    for (int i = 0; i < target_count; i++) {
+        struct statvfs vfs;
+        if (leaving_change(targets[i].area, 0) || !disk_mounted(targets[i].area, &vfs))
+            return;
+    }
+    unlink(hooks.record_off_file);
+    without_recording = FALSE;
+    restarted_pid     = 0;
+    syslog(LOG_INFO, "restarting MediaMTX with recording");
     hooks.restart();
 }
 
@@ -201,14 +270,12 @@ static void check_recording(gboolean force) {
         if (stop != targets[i].stop) {
             targets[i].stop = stop;
             change          = TRUE;
-            syslog(LOG_INFO, "%s: recording %s", targets[i].area, stop ? "stops, the disk is away or full" : "goes on");
-            if (!stop && access(hooks.record_off_file, F_OK) == 0) {
-                unlink(hooks.record_off_file);
-                hooks.restart();
-            }
+            syslog(LOG_INFO, "%s: %s", targets[i].area, stop ? "away or full, not for recording now" : "there and has room, for recording again");
         }
         trouble = trouble || stop;
     }
+    if (without_recording)
+        record_again();
     if (!change && now >= busy_until && !(trouble && now - asked >= IDLE_MS))
         return;
     asked   = now;
@@ -224,31 +291,34 @@ static void check_recording(gboolean force) {
         if (!silent_since)
             silent_since = now;
         if ((port <= 0 || now - silent_since >= SILENT_MS) && disk_away(base) && hooks.mediamtx() > 0 &&
-            access(hooks.record_off_file, F_OK) != 0)
+            !without_recording)
             restart_without_recording();
     }
     for (int i = 0; i < target_count; i++) {
         trouble = trouble || targets[i].stop;
-        if (targets[i].stop && (off >= 0 || access(hooks.record_off_file, F_OK) == 0))
+        if (targets[i].stop && (off >= 0 || (without_recording && is_up_again())))
             clear_memory(targets[i].area);
     }
 }
 
 /* Stops everything that has a file open on the disk. */
 static void leave(disk_t* disk) {
-    gint64   begin     = now_ms();
-    gboolean restarted = FALSE;
-    pid_t    stuck     = 0;
+    gint64 begin = now_ms();
     leaving_change(disk->id, 1);
     if (!disk->dev)
         return;
     for (;;) {
-        pid_t  pids[HOLDERS_MAX];
-        gint64 passed = now_ms() - begin;
+        pid_t    pids[HOLDERS_MAX];
+        gint64   passed   = now_ms() - begin;
+        pid_t    mediamtx = hooks.mediamtx();
+        gboolean holds    = FALSE; /* MediaMTX itself */
         hooks.stop_answers();
         check_recording(TRUE);
-        int n = recorder_holders(disk->dev, pids, HOLDERS_MAX);
-        if (n == 0) {
+        int      n  = recorder_holders(disk->dev, pids, HOLDERS_MAX);
+        gboolean up = is_up_again();
+        for (int i = 0; i < n && i < HOLDERS_MAX; i++)
+            holds = holds || pids[i] == mediamtx;
+        if (n == 0 && (up || passed > LEAVE_MS)) {
             syslog(LOG_INFO, "%s: nothing is open there after %d ms", disk->id, (int)passed);
             break;
         }
@@ -256,16 +326,13 @@ static void leave(disk_t* disk) {
             syslog(LOG_WARNING, "%s: still used by %d process(es), released anyway", disk->id, n);
             break;
         }
-        if (passed > RESTART_MS && !restarted) {
+        if (passed > RESTART_MS && holds && !without_recording) {
             syslog(LOG_WARNING, "%s: MediaMTX does not let go of it", disk->id);
-            stuck = hooks.mediamtx();
+            follow(disk->id); /* recording begins again when it is back, also when it is not recorded to */
             restart_without_recording();
-            restarted = TRUE;
-        } else if (passed > KILL_MS && stuck > 0 && hooks.mediamtx() == stuck) {
-            kill(stuck, SIGKILL);
-            stuck = 0;
-        } else if (passed > HELPER_MS && !restarted) {
-            pid_t mediamtx = hooks.mediamtx();
+        } else if (passed > KILL_MS && restarted_pid > 0 && mediamtx == restarted_pid) {
+            kill(mediamtx, SIGKILL);
+        } else if (passed > HELPER_MS) {
             for (int i = 0; i < n && i < HOLDERS_MAX; i++)
                 if (pids[i] != getpid() && pids[i] != mediamtx)
                     kill(pids[i], SIGKILL);
@@ -434,7 +501,6 @@ int disks_start(const struct disks_hooks* given) {
     pthread_t thread;
     hooks   = *given;
     started = time(NULL);
-    unlink(hooks.record_off_file);
     if (pthread_create(&thread, NULL, run, NULL) != 0) {
         syslog(LOG_ERR, "cannot follow the disks: %s", strerror(errno));
         return -1;

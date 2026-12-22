@@ -6,6 +6,9 @@ CFLAGS += $(shell PKG_CONFIG_PATH=$(PKG_CONFIG_PATH) pkg-config --cflags $(PKGS)
 LDLIBS += $(shell PKG_CONFIG_PATH=$(PKG_CONFIG_PATH) pkg-config --libs $(PKGS)) -lpthread
 LDFLAGS += -Wl,-z,noexecstack
 
+# For all files alike: struct stat and struct statvfs differ without it on 32-bit
+# devices, and the SDK turns it off.
+CFLAGS += -D_FILE_OFFSET_BITS=64
 CFLAGS += -Wall -Wextra -Werror=implicit-function-declaration
 
 all: $(PROG)

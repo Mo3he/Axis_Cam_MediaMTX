@@ -287,9 +287,15 @@ lists the mounted areas under `/var/spool/storage/areas/`.
 goes on. Recording starts again by itself when the disk is back or has room; your
 settings are not changed. The app does this through MediaMTX's Control API. With
 `api: no` or `apiEncryption: yes` it restarts MediaMTX without recording instead,
-so live video stops for some seconds. In that case it only follows the disk that the
-Recordings page shows, and a path in `mediamtx.yml` with `record: yes` is only covered
-when its name has nothing but lowercase letters and digits.
+so live video stops for some seconds. In that case:
+
+- Only the disk that the Recordings page shows is followed.
+- A path in `mediamtx.yml` with its own `record: yes` is only covered when its name has
+  nothing but lowercase letters and digits. Any other goes on recording: the disk cannot
+  be unmounted then, and without the disk it records into memory.
+- A full disk does not pause recording. MediaMTX tries again and again, and leaves empty files.
+
+A `logFile` on the disk keeps it from being unmounted, whatever the Control API is set to.
 
 ### Recording format
 

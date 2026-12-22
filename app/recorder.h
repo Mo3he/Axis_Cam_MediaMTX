@@ -5,6 +5,8 @@
 
 #include <sys/types.h>
 
+_Static_assert(sizeof(off_t) == 8, "build every file with -D_FILE_OFFSET_BITS=64");
+
 /* Asked for each path that records: must it stop? */
 typedef int (*recorder_must_stop)(const char* record_path, void* arg);
 
