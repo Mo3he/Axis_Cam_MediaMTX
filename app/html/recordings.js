@@ -60,7 +60,7 @@
     missing: ['The SD card or disk for the recordings is not there. It may have been taken out, or it is not ready yet.', CAMERAS_PAGE],
     full: ['The disk for the recordings is full, or nearly. New video may not be recorded.', CAMERAS_PAGE],
     unwritable: ['The app cannot write to the recordings folder, so nothing new is recorded.'],
-    folder: ['The app cannot write to the folder of this stream, so it is not recorded: ']
+    folder: ['The app cannot write to the folder of one stream, so that stream is not recorded: ']
   };
 
   // Black cover over the video, with a reason; null takes it away.
@@ -138,7 +138,7 @@
     else if (error && !nothing)
       note('playback', 'The timeline of this day cannot be read: ' + error);
     else if (nothing && days.has(day))
-      note('playback', 'There are files on this day that the timeline cannot show. They may be from a camera that was removed, or recorded with another recordPath, or have only just been started.' + (VIEWER ? '' : ' They are under Recorded files.'));
+      note('playback', 'There are files on this day that the timeline cannot show. They may be from a path that was removed from the configuration, or recorded with another recordPath, or have only just been started.' + (VIEWER ? '' : ' They are under Recorded files.'));
     parts = list ? Footage.partsOf(list, from, to) : [];
     if (parts.length) days.add(day);
     zoneNote(list || [], from);
