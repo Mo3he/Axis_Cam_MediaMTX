@@ -66,6 +66,13 @@ WORKDIR /opt/app
 # Kept outside /opt/app so it never lands in the .eap. strip does not move code,
 # so this resolves addresses from a stripped-binary crash via addr2line.
 RUN mkdir -p /opt/debug && cp /opt/app/lib/mediamtx /opt/debug/mediamtx.unstripped
+# AXIS OS sends no caching rules with the .js and .css files, so after an update a
+# browser could go on using those of the version before. The pages therefore ask
+# for them with a fingerprint of the page files behind the name.
+RUN v=$(find /opt/app/html -type f | LC_ALL=C sort | xargs cat | md5sum | cut -c1-8) && \
+    find /opt/app/html -name '*.html' -exec sed -i -E "s/((href|src)=\"[^\":?#]+\.(js|css))\"/\1?v=$v\"/g" {} + && \
+    grep -rqF "?v=$v" /opt/app/html
+
 # Upstream ships mediamtx unstripped; stripping saves ~15 MB (25% of the binary).
 RUN find . -name .DS_Store -delete && chmod +x /opt/app/lib/mediamtx && . /opt/axis/acapsdk/environment-setup* && \
     "${STRIP:?SDK environment did not set STRIP}" /opt/app/lib/mediamtx && \

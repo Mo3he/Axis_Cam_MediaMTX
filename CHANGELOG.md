@@ -37,6 +37,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
   that a saved password only goes where it went before.
 - Easier to read: colors of the editor, line numbers and the chosen day. Buttons that
   show only an arrow have a name for screen readers.
+- After an update, the browser fetches the page's new style and script files by itself.
+  Before, it could go on using the old ones, and the page looked wrong until a forced refresh.
 
 ## 1.23.0-1 - 2026-12-22
 
