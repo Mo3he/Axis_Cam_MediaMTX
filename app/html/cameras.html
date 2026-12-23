@@ -193,6 +193,7 @@
 
     const post = (action, fields) => fetch('config.cgi?action=' + action, {
       method: 'POST',
+      headers: { 'X-App-Page': '1' },
       body: new URLSearchParams(fields)
     }).then(answer);
 
@@ -357,7 +358,7 @@
       setStatus('MediaMTX checks the settings...');
       try {
         await fetch('config.cgi?action=settings-save&version=' + encodeURIComponent(yamlFile.version),
-          { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: text }).then(answer);
+          { method: 'POST', headers: { 'Content-Type': 'text/plain', 'X-App-Page': '1' }, body: text }).then(answer);
       } finally {
         await load();
       }

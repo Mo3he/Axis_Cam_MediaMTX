@@ -405,7 +405,7 @@
     setStatus('MediaMTX checks the settings...');
     try {
       const res = await fetch('config.cgi?action=settings-save&version=' + encodeURIComponent(version),
-        { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: current });
+        { method: 'POST', headers: { 'Content-Type': 'text/plain', 'X-App-Page': '1' }, body: current });
       await answer(res);
     } catch (e) {
       notice('Not saved. ' + e.message);
@@ -497,7 +497,7 @@
   $('restart').onclick = async () => {
     setStatus('Restarting...');
     try {
-      await fetch('config.cgi?action=restart', { method: 'POST' }).then(answer);
+      await fetch('config.cgi?action=restart', { method: 'POST', headers: { 'X-App-Page': '1' } }).then(answer);
       await new Promise((r) => setTimeout(r, 1500));
       await watch(true);
     } catch (e) {

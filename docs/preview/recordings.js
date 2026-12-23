@@ -566,7 +566,9 @@
     if (!confirm('Delete this recording?\n\n' + f.path)) return;
     setStatus('Deleting...');
     try {
-      const res = await fetch('config.cgi?action=delete&file=' + encodeURIComponent(f.path), { method: 'POST' });
+      const res = await fetch('config.cgi?action=delete&file=' + encodeURIComponent(f.path), {
+        method: 'POST', headers: { 'X-App-Page': '1' }
+      });
       const out = await res.json().catch(() => null);
       if (!res.ok || !out || !out.ok) throw new Error((out && out.error) || 'HTTP ' + res.status);
       files = files.filter((x) => x !== f);

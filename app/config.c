@@ -136,9 +136,15 @@ static void send_json(FCGX_Request* r, const char* status, const char* json) {
 }
 
 /* CSRF guard: browsers attach the ambient Basic/Digest credentials to cross-origin
- * posts too. When Origin or Referer is present it must match Host; requests with
- * neither (curl, scripts) pass. */
+ * posts too. The app's own pages send X-App-Page: a page of another site cannot,
+ * because the browser asks the device first and gets no permission. Otherwise, when
+ * Origin or Referer is present it must match Host; requests with neither (curl,
+ * scripts) pass. Host alone is not enough: some devices hand the app a Host of
+ * their own instead of the one the browser sent. */
 static int same_origin(FCGX_Request* r) {
+    const char* page = FCGX_GetParam("HTTP_X_APP_PAGE", r->envp);
+    if (page && strcmp(page, "1") == 0)
+        return 1;
     const char* host = FCGX_GetParam("HTTP_HOST", r->envp);
     if (!host || !*host)
         return 1; /* nothing to compare against */

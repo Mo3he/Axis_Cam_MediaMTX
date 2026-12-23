@@ -261,7 +261,7 @@
       try {
         const res = await fetch('config.cgi', {
           method: 'POST',
-          headers: { 'Content-Type': 'text/plain' },
+          headers: { 'Content-Type': 'text/plain', 'X-App-Page': '1' },
           body: editor.value
         });
         if (!res.ok) {
@@ -287,7 +287,7 @@
       busy(true);
       setStatus('Restarting...');
       try {
-        const res = await fetch('config.cgi?action=restart', { method: 'POST' });
+        const res = await fetch('config.cgi?action=restart', { method: 'POST', headers: { 'X-App-Page': '1' } });
         if (!res.ok) throw new Error('HTTP ' + res.status);
         setStatus('Restart requested', 'ok');
         refreshLog();

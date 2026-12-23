@@ -117,7 +117,7 @@
       try {
         await pc.setLocalDescription(await pc.createOffer());
         const res = await fetch(API + '?action=whep&path=' + encodeURIComponent(this.name), {
-          method: 'POST', headers: { 'Content-Type': 'application/sdp' }, body: pc.localDescription.sdp
+          method: 'POST', headers: { 'Content-Type': 'application/sdp', 'X-App-Page': '1' }, body: pc.localDescription.sdp
         });
         const answer = await res.text();
         if (this.pc !== pc) return;

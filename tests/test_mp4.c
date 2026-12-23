@@ -122,6 +122,11 @@ static int test_same_origin(void) {
     rq.envp        = ok_env;
     CHECK(same_origin(&rq) == 1);
 
+    char* page_env[] = {(char*)"HTTP_HOST=127.0.0.1:8080", (char*)"HTTP_ORIGIN=https://cam.local",
+                        (char*)"HTTP_X_APP_PAGE=1", NULL};
+    rq.envp          = page_env;
+    CHECK(same_origin(&rq) == 1);
+
     char* evil_env[] = {(char*)"HTTP_HOST=cam.local",
                         (char*)"HTTP_ORIGIN=https://evil.example", NULL};
     rq.envp          = evil_env;

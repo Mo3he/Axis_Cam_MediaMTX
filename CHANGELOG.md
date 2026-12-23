@@ -11,6 +11,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - **An SD card or other disk can be unmounted while MediaMTX records to it.** The app
   now lets go of the disk when AXIS OS asks for it. Before, the unmount failed, AXIS OS
   killed MediaMTX several times, and on some devices storage stopped working until a restart.
+- On some devices the app refused its own pages with "cross-origin request rejected": the
+  Live page stayed without a picture and settings could not be saved. Fixed.
 - Without its disk, MediaMTX no longer records into the device's memory. Live video goes
   on, and recording starts again by itself when the disk is back. The settings stay as
   they are.
