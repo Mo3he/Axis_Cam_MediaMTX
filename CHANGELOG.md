@@ -5,8 +5,9 @@ links to its full release notes on GitHub.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
-## Unreleased
+## 1.23.0-2 - 2026-12-23
 
+- Changes to the app; still upstream 1.23.0.
 - **An SD card or other disk can be unmounted while MediaMTX records to it.** The app
   now lets go of the disk when AXIS OS asks for it. Before, the unmount failed, AXIS OS
   killed MediaMTX several times, and on some devices storage stopped working until a restart.
