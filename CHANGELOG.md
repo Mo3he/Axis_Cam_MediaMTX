@@ -31,6 +31,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
   viewer pages.
 - The menu can be reduced to its icons, with the button at the left of the header.
 - Recordings: a file that plays from *Recorded files* is no longer covered after a minute.
+- After a broken configuration was corrected, the page could still say that MediaMTX keeps
+  crashing, although it ran. Fixed.
 - Cameras from `mediamtx.yml`: a new host or user name needs the password again, so
   that a saved password only goes where it went before.
 - Easier to read: colors of the editor, line numbers and the chosen day. Buttons that

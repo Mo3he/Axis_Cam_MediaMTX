@@ -162,11 +162,12 @@ static int same_origin(FCGX_Request* r) {
 }
 
 /* A deliberate restart applies a (possibly fixed) config, so clear the crash history.
- * The supervisor re-reads this file each loop, so it sticks even mid-backoff. */
+ * The supervisor re-reads this file each loop, so it sticks even mid-backoff. The word
+ * tells it that a start already under way, with the old config, does not count either. */
 static void reset_failcount(void) {
     FILE* f = fopen(FAILS_FILE, "w");
     if (f) {
-        fputs("0\n", f);
+        fputs("0 restart\n", f);
         fclose(f);
     }
 }
