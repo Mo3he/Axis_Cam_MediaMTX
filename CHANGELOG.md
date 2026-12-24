@@ -16,6 +16,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - Without its disk, MediaMTX no longer records into the device's memory. Live video goes
   on, and recording starts again by itself when the disk is back. The settings stay as
   they are.
+- **Recordings play in Firefox from any point.** When playback started between two key
+  pictures, Firefox mostly stopped with "This part cannot be played", for H.264 and
+  H.265. The recordings themselves were always fine.
 - When a disk is full, recording pauses until there is room, without leaving empty files
   (not with the Control API off).
 - If the app's web backend ever ends, it is started again.

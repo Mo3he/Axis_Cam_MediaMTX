@@ -1527,6 +1527,84 @@ static void close_answer(int fd, int slot) {
     pthread_mutex_unlock(&answers_lock);
 }
 
+#define CLIP_HEAD_MAX (512 * 1024)
+
+/* The pictures of one track in the first moof: see mp4_no_empty_pictures(). */
+static void mp4_lengthen_traf(unsigned char* base, const unsigned char* traf, uint64_t len) {
+    const unsigned char *p = traf, *end = traf + len, *b, *tfdt = NULL;
+    uint32_t             type, longer = 0;
+    uint64_t             bl, tfdt_len = 0;
+    while ((p = mp4_next(p, end, &type, &b, &bl))) {
+        if (type == MP4_BOX('t', 'f', 'd', 't')) {
+            tfdt     = b;
+            tfdt_len = bl;
+        } else if (type == MP4_BOX('t', 'r', 'u', 'n') && bl >= 8) {
+            uint32_t flags = mp4_be32(b) & 0xffffff, count = mp4_be32(b + 4);
+            uint64_t at = 8 + (flags & 0x1 ? 4 : 0) + (flags & 0x4 ? 4 : 0), step = 0;
+            for (uint32_t f = 0x100; f <= 0x800; f <<= 1)
+                step += flags & f ? 4 : 0;
+            if (!(flags & 0x100)) /* no length of their own */
+                continue;
+            for (uint32_t i = 0; i < count && at + step <= bl; i++, at += step)
+                if (mp4_be32(b + at) == 0) {
+                    base[(b - base) + (ptrdiff_t)at + 3] = 1;
+                    longer++;
+                }
+        }
+    }
+    if (!longer || !tfdt || tfdt_len < 8)
+        return;
+    int      wide  = tfdt[0] == 1 && tfdt_len >= 12;
+    uint64_t start = wide ? mp4_be64(tfdt + 4) : mp4_be32(tfdt + 4);
+    start          = start > longer ? start - longer : 0;
+    for (int i = wide ? 8 : 4, at = 4 + i; i > 0; i--, start >>= 8)
+        base[(tfdt - base) + --at] = (unsigned char)start;
+}
+
+/* A clip that starts between two key pictures begins with the pictures from the
+ * key picture on, each with a length of 0. Firefox (162) then mostly gives up
+ * with "NS_ERROR_DOM_MEDIA_OVERFLOW_ERR", with H.264 too. So they get the
+ * shortest length there is, and start that much earlier: all others keep their time.
+ * Returns 1 when done, 0 when more of the clip is needed first, -1 for no fMP4. */
+static int mp4_no_empty_pictures(unsigned char* d, size_t len) {
+    size_t at = 0;
+    while (len - at >= 8) {
+        uint32_t size = mp4_be32(d + at), type = mp4_be32(d + at + 4);
+        if (size < 8 || type == MP4_BOX('m', 'd', 'a', 't') || (at == 0 && type != MP4_BOX('f', 't', 'y', 'p')))
+            return -1;
+        if (size > len - at)
+            return 0;
+        if (type == MP4_BOX('m', 'o', 'o', 'f')) {
+            const unsigned char *p = d + at + 8, *end = d + at + size, *b;
+            uint32_t             t;
+            uint64_t             bl;
+            while ((p = mp4_next(p, end, &t, &b, &bl)))
+                if (t == MP4_BOX('t', 'r', 'a', 'f'))
+                    mp4_lengthen_traf(d, b, bl);
+            return 1;
+        }
+        at += size;
+    }
+    return 0;
+}
+
+/* Passes on the start of a clip, up to its first pictures. begun: what was read
+ * already. Returns -1 when the browser went away. */
+static int pass_on_clip_head(FCGX_Request* r, int fd, const char* begun, size_t len) {
+    unsigned char* d = malloc(CLIP_HEAD_MAX);
+    if (!d || len > CLIP_HEAD_MAX) {
+        free(d);
+        return len ? FCGX_PutStr(begun, (int)len, r->out) : 0;
+    }
+    memcpy(d, begun, len);
+    ssize_t n;
+    while (mp4_no_empty_pictures(d, len) == 0 && len < CLIP_HEAD_MAX && (n = read(fd, d + len, CLIP_HEAD_MAX - len)) > 0)
+        len += (size_t)n;
+    int rc = len ? FCGX_PutStr((const char*)d, (int)len, r->out) : 0;
+    free(d);
+    return rc;
+}
+
 /* For when the disk is about to go: MediaMTX then closes the recordings. A
  * shutdown() alone does not reach it while its answer waits for a browser that
  * reads slowly; connecting to "nothing" resets the connection, and keeps fd. */
@@ -1542,8 +1620,9 @@ static void stop_answers(void) {
 }
 
 /* Passes on what a server of MediaMTX answers, and closes fd. With dlname the
- * browser saves it under that name. slot: from answer_begins(), or -1. */
-static void pass_on_answer(FCGX_Request* r, int fd, const char* dlname, int slot) {
+ * browser saves it under that name. slot: from answer_begins(), or -1. clip: it
+ * is a clip in fMP4, see mp4_no_empty_pictures(). */
+static void pass_on_answer(FCGX_Request* r, int fd, const char* dlname, int slot, int clip) {
     /* Read the response headers (and possibly the start of the body). */
     char   hdr[8192];
     size_t hlen = 0;
@@ -1608,7 +1687,8 @@ static void pass_on_answer(FCGX_Request* r, int fd, const char* dlname, int slot
                      dlname);
     FCGX_FPrintF(r->out, "\r\n");
 
-    if (leftover > 0 && FCGX_PutStr(body, (int)leftover, r->out) < 0) {
+    if (clip ? pass_on_clip_head(r, fd, body, leftover) < 0
+             : leftover > 0 && FCGX_PutStr(body, (int)leftover, r->out) < 0) {
         close_answer(fd, slot);
         return; /* client went away */
     }
@@ -1657,7 +1737,7 @@ static void proxy_playback(FCGX_Request* r, const char* upath,
     }
 
     int slot = answer_begins(fd);
-    pass_on_answer(r, fd, dlname, slot);
+    pass_on_answer(r, fd, dlname, slot, strstr(query, "&format=fmp4") != NULL);
 }
 
 /* Build a safe download filename from the (decoded) stream path and start
@@ -1785,7 +1865,7 @@ static void handle_whep(FCGX_Request* r, const char* query) {
             close(fd);
             send_error(r, "502 Bad Gateway", "MediaMTX does not answer.");
         } else {
-            pass_on_answer(r, fd, NULL, -1);
+            pass_on_answer(r, fd, NULL, -1, 0);
         }
     }
     atomic_fetch_sub(&starting, 1);

@@ -343,6 +343,70 @@ static int test_moof_video(void) {
     return 0;
 }
 
+/* A clip as the playback server sends it when it starts between two key pictures. */
+static void build_clip(buf_t* x, int wide, uint64_t start, size_t* tfdt, size_t* first) {
+    size_t a = box_begin(x, "ftyp");
+    puttag(x, "iso5");
+    box_end(x, a);
+    a = box_begin(x, "moov");
+    put64(x, 0);
+    box_end(x, a);
+    a        = box_begin(x, "moof");
+    size_t t = box_begin(x, "traf"), b = box_begin(x, "tfdt");
+    put32(x, wide ? 0x01000000 : 0);
+    *tfdt = x->len;
+    if (wide)
+        put64(x, start);
+    else
+        put32(x, (uint32_t)start);
+    box_end(x, b);
+    b = box_begin(x, "trun");
+    put32(x, 0x701); /* data offset; length, size and flags of each */
+    put32(x, 4);
+    put32(x, 100);
+    *first = x->len;
+    for (int i = 0; i < 4; i++) {
+        put32(x, i < 2 ? 0 : 3600);
+        put32(x, 1000);
+        put32(x, i ? 0x10000 : 0);
+    }
+    box_end(x, b);
+    box_end(x, t);
+    box_end(x, a);
+}
+
+static int test_no_empty_pictures(void) {
+    for (int wide = 0; wide < 2; wide++) {
+        buf_t  x = {{0}, 0};
+        size_t tfdt, first;
+        build_clip(&x, wide, 2231, &tfdt, &first);
+        size_t whole = x.len;
+        put32(&x, 5000); /* the pictures themselves */
+        puttag(&x, "mdat");
+        buf_t was = x;
+        for (size_t n = 0; n < whole; n++) /* nothing is changed before all of it is there */
+            CHECK(mp4_no_empty_pictures(x.b, n) == 0);
+        CHECK(memcmp(x.b, was.b, x.len) == 0);
+        CHECK(mp4_no_empty_pictures(x.b, x.len) == 1);
+        CHECK((wide ? mp4_be64(x.b + tfdt) : mp4_be32(x.b + tfdt)) == 2229);
+        CHECK(mp4_be32(x.b + first) == 1 && mp4_be32(x.b + first + 12) == 1);
+        CHECK(mp4_be32(x.b + first + 24) == 3600 && mp4_be32(x.b + first + 4) == 1000);
+        buf_t done = x;
+        CHECK(mp4_no_empty_pictures(x.b, x.len) == 1); /* nothing left to do */
+        CHECK(memcmp(x.b, done.b, x.len) == 0);
+    }
+    buf_t  y = {{0}, 0};
+    size_t tfdt, first;
+    build_clip(&y, 1, 1, &tfdt, &first); /* never before 0 */
+    CHECK(mp4_no_empty_pictures(y.b, y.len) == 1 && mp4_be64(y.b + tfdt) == 0);
+    build_clip(&y, 1, 1, &tfdt, &first);
+    memset(y.b + first - 8, 0xff, 4); /* more pictures than there are */
+    CHECK(mp4_no_empty_pictures(y.b, y.len) == 1);
+    unsigned char text[] = "{\"ok\":false,\"error\":\"no\"}";
+    CHECK(mp4_no_empty_pictures(text, sizeof(text) - 1) == -1);
+    return 0;
+}
+
 static int test_detect_codecs(void) {
     char codecs[64];
 
@@ -771,6 +835,7 @@ int main(void) {
     if (test_mp4_next())         return 1;
     if (test_parse_moov())       return 1;
     if (test_moof_video())       return 1;
+    if (test_no_empty_pictures()) return 1;
     if (test_detect_codecs())    return 1;
     if (test_raw_params())       return 1;
     if (test_conf_scalar_line()) return 1;
