@@ -2,10 +2,16 @@
 // talks to a camera: config.cgi is answered in the browser with made-up data.
 // The other files in this folder are copies of app/html; refresh them by
 // re-copying and re-adding <script src="mock.js"></script> as the first script
-// in <head>, and without update.js. settings.json comes from a built package
+// in <head>, and without update.js. clips/ and the sample video code below belong
+// to the preview only: keep them. settings.json comes from a built package
 // (html/settings.json). DEFAULTS_YML below is a verbatim copy of app/mediamtx.defaults.yml.
 (function () {
   'use strict';
+
+  // Sample video (clips/, see clips/CREDITS.txt) for the Live and Recordings pages,
+  // by stream name. A real device shows the video of its own cameras.
+  const CLIPS = ['entrance', 'front_door', 'parking'];
+  const clipOf = (name, ext) => CLIPS.includes(name) ? 'clips/' + name + '.' + (ext || 'mp4') : '';
 
   const DEFAULTS_YML = String.raw`###############################################
 # Global settings
@@ -947,6 +953,11 @@ paths:
       [at(-1, 6, 30), gap],
       [gap + 15 * 60e3, now],
     ] },
+    parking: { bitrate: 1.1e6, spans: [
+      [at(-3, 14, 20), at(-1, 23, 40)],
+      [at(0, 0, 5), gap],
+      [gap + 14 * 60e3, now],
+    ] },
   };
 
   let seed = 20260626;
@@ -992,7 +1003,9 @@ paths:
     if (!st) return [];
     const a = start ? Date.parse(start) : -Infinity;
     const b = end ? Date.parse(end) : Infinity;
-    return st.spans.filter(([s, e]) => e > a && s < b).map(([s, e]) => {
+    // Cut to the asked time, as the playback server does.
+    return st.spans.filter(([s, e]) => e > a && s < b)
+      .map(([s, e]) => [Math.max(s, a), Math.min(e, b)]).map(([s, e]) => {
       const iso = new Date(s).toISOString();
       const dur = (e - s) / 1000;
       return {
@@ -1057,6 +1070,8 @@ paths:
         } catch (e) { /* memory only */ }
         return json({ ok: true, action: 'delete' });
       }
+      // With a sample clip there is nothing to connect to: the request stays open.
+      if (action === 'whep' && clipOf(q.get('path'))) return new Promise(() => {});
       if (action === 'whep') return json({ ok: false, error: 'Preview: live video needs a camera running the app.' }, 503);
       const form = body instanceof URLSearchParams ? body : new URLSearchParams();
       if (action === 'camera-save') {
@@ -1112,19 +1127,78 @@ paths:
     }, 0);
   }
 
-  // Video: recordings and clips would stream from the camera; keep the player empty.
+  // ----- Sample video ----------------------------------------------------------
+
+  // Recordings: whatever time is played, the player gets the sample clip of that
+  // camera, over and over. Downloads stay off.
   const mediaSrc = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'src');
   Object.defineProperty(HTMLMediaElement.prototype, 'src', {
     configurable: true, enumerable: mediaSrc.enumerable,
     get() { return mediaSrc.get.call(this); },
     set(v) {
-      if (/config\.cgi/.test(String(v))) {
-        notice('status',
-               'Preview: video playback needs a camera running the app.');
-        return;
+      if (/config\.cgi|view\.cgi/.test(String(v))) {
+        const q = new URL(String(v), location.href).searchParams;
+        const clip = clipOf(q.get('path') || String(q.get('file')).split('/')[0]);
+        if (!clip) {
+          notice('status', 'Preview: video playback needs a camera running the app.');
+          return;
+        }
+        this.loop = true;
+        v = clip;
       }
       mediaSrc.set.call(this, v);
     },
+  });
+
+  const still = window.matchMedia('(prefers-reduced-motion: reduce)');
+
+  // The label on the picture is also the credit that the clips' license asks
+  // for; it links to the rest, in clips/CREDITS.txt.
+  function label(stage) {
+    stage.append(Object.assign(document.createElement('a'), { className: 'sample-label', href: 'clips/CREDITS.txt',
+      target: '_blank', rel: 'noopener', textContent: 'Demo: sample video \u00b7 MEVA, CC BY 4.0' }));
+  }
+
+  // Live: a clip is loaded when its tile comes into sight. With "reduce motion"
+  // the still picture is shown, with controls to play it.
+  const sight = new IntersectionObserver((entries) => {
+    for (const e of entries) {
+      const video = e.target;
+      if (!e.isIntersecting) { video.pause(); continue; }
+      if (!video.getAttribute('src')) video.src = video.dataset.clip;
+      if (!still.matches) video.play().catch(() => {});
+    }
+  });
+
+  function sample(tile) {
+    const name = tile.querySelector('h2').textContent;
+    const video = tile.querySelector('video');
+    if (!clipOf(name)) return;
+    tile.classList.add('sample');
+    video.setAttribute('aria-label', 'Sample video for ' + name);
+    Object.assign(video, { loop: true, muted: true, preload: 'none', poster: clipOf(name, 'webp') });
+    video.dataset.clip = clipOf(name);
+    if (still.matches) Object.assign(video, { autoplay: false, controls: true });
+    label(video.parentNode);
+    sight.observe(video);
+  }
+
+  const css = document.createElement('style');
+  css.textContent = '.tile.sample .cover { display: none; }' +
+    '.sample-label { position: absolute; top: 6px; left: 6px; padding: 1px 6px; border-radius: 3px; ' +
+    'background: rgba(0,0,0,.55); color: #fff; font-size: 11px; text-decoration: none; }';
+  document.head.append(css);
+
+  document.addEventListener('DOMContentLoaded', () => {
+    const tiles = document.getElementById('tiles');
+    if (tiles) {
+      new MutationObserver(() => tiles.querySelectorAll('.tile:not(.sample)').forEach(sample))
+        .observe(tiles, { childList: true });
+    }
+    const player = document.getElementById('player');
+    if (player) {
+      label(player.parentNode);
+    }
   });
 
   // System log iframe on the Configuration page: show a sample log instead.
