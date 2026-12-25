@@ -157,6 +157,10 @@
     .browser iframe { display: block; width: 100%; border: 0; background: #fff; }
     .browser.bare { border: 0; border-radius: 0; background: none; box-shadow: none; overflow: visible; }
     .browser.bare iframe { background: transparent; }
+    .clip { position: relative; max-width: 960px; margin: 0 auto; }
+    .clip video { display: block; width: 100%; height: auto; border-radius: 12px; border: 1px solid var(--border); background: #000; }
+    .clip-label { position: absolute; top: .6rem; left: .6rem; padding: .15rem .55rem; border-radius: 6px; background: rgba(0,0,0,.65); color: #fff; font-size: .75rem; }
+    .clip-label:hover { color: #fff; text-decoration: underline; }
     .preview-foot { display: flex; justify-content: space-between; gap: 1rem; flex-wrap: wrap; color: var(--muted); font-size: 0.85rem; margin-top: 0.9rem; }
     /* Features */
     .features { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 1.25rem; }
@@ -367,23 +371,23 @@
           <p>The same pages that run on the device, filled with sample recordings and streams. Switch between them below.</p>
         </div>
         <div class="preview-tabs" role="tablist" aria-label="Preview pages">
-          <button type="button" role="tab" aria-selected="true" data-src="preview/recordings.html" data-url="https://192.168.0.90/local/MediaMTX/recordings.html" data-title="MediaMTX recordings timeline preview with sample data">Recordings</button>
-          <button type="button" role="tab" aria-selected="false" data-src="preview/live.html" data-url="https://192.168.0.90/local/MediaMTX/live.html" data-title="MediaMTX live streams preview with sample data">Live streams</button>
+          <button type="button" role="tab" aria-selected="true" data-src="preview/live.html" data-url="https://192.168.0.90/local/MediaMTX/live.html" data-title="MediaMTX live streams preview with sample data">Live streams</button>
+          <button type="button" role="tab" aria-selected="false" data-src="preview/recordings.html" data-url="https://192.168.0.90/local/MediaMTX/recordings.html" data-title="MediaMTX recordings timeline preview with sample data">Recordings</button>
           <button type="button" role="tab" aria-selected="false" data-src="preview/cameras.html" data-url="https://192.168.0.90/local/MediaMTX/cameras.html" data-title="MediaMTX cameras page preview with sample data">Cameras</button>
           <button type="button" role="tab" aria-selected="false" data-src="preview/settings.html" data-url="https://192.168.0.90/local/MediaMTX/settings.html" data-title="MediaMTX settings preview with sample data">All settings</button>
-          <button type="button" role="tab" aria-selected="false" data-src="preview/index.html" data-url="https://192.168.0.90/local/MediaMTX/index.html" data-title="MediaMTX configuration editor preview with sample data">Configuration</button>
+          <button type="button" role="tab" aria-selected="false" data-src="preview/index.html#config" data-url="https://192.168.0.90/local/MediaMTX/index.html" data-title="MediaMTX configuration editor preview with sample data">Configuration</button>
         </div>
         <div class="browser">
           <div class="browser-bar">
             <div class="dots" aria-hidden="true"><i></i><i></i><i></i></div>
-            <div class="url" id="previewUrl">https://192.168.0.90/local/MediaMTX/recordings.html</div>
+            <div class="url" id="previewUrl">https://192.168.0.90/local/MediaMTX/live.html</div>
             <span class="sample">Sample data</span>
           </div>
-          <iframe id="previewFrame" src="preview/recordings.html" title="MediaMTX recordings timeline preview with sample data" style="height:720px" loading="lazy" sandbox="allow-scripts allow-same-origin allow-forms allow-modals"></iframe>
+          <iframe id="previewFrame" src="preview/live.html" title="MediaMTX live streams preview with sample data" style="height:720px" loading="lazy" sandbox="allow-scripts allow-same-origin allow-forms allow-modals"></iframe>
         </div>
         <div class="preview-foot">
           <span>Sample data. There's no device behind this preview, so video doesn't play and changes only last until you close the tab.</span>
-          <a id="previewFull" href="preview/recordings.html" target="_blank" rel="noopener">Open the web interface full screen &rarr;</a>
+          <a id="previewFull" href="preview/live.html" target="_blank" rel="noopener">Open the web interface full screen &rarr;</a>
         </div>
       </div>
     </section>
@@ -502,7 +506,7 @@
       var url = document.getElementById('previewUrl');
       var full = document.getElementById('previewFull');
       var tabs = document.querySelectorAll('.preview-tabs button');
-      var previewSrcs = ["preview/recordings.html", "preview/live.html", "preview/cameras.html", "preview/settings.html", "preview/index.html"];
+      var previewSrcs = ["preview/live.html", "preview/recordings.html", "preview/cameras.html", "preview/settings.html", "preview/index.html#config"];
       for (var t = 0; t < tabs.length && t < previewSrcs.length; t++) {
         tabs[t].addEventListener('click', (function (src) {
           return function () {

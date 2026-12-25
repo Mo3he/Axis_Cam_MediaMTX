@@ -48,7 +48,7 @@
   function notice(msg, link) {
     $('notice').hidden = !msg;
     $('notice').textContent = msg || '';
-    if (link) $('notice').append(' ', make('a', { href: 'index.html', textContent: 'Open the Configuration page' }));
+    if (link) $('notice').append(' ', make('a', { href: 'index.html#config', textContent: 'Open the Configuration page' }));
   }
 
   // --- values ---------------------------------------------------------------------
@@ -266,7 +266,7 @@
         if (changed) under.append(' mediamtx.yml has a value too, which is not used.', make('button', { type: 'button', textContent: 'Remove it', onclick: () => redraw(undefined) }));
         return;
       }
-      if (managed) under.append(MANAGED[setting.name] + ' To change it anyway, use the ', make('a', { href: 'index.html', textContent: 'Configuration page' }), '. ');
+      if (managed) under.append(MANAGED[setting.name] + ' To change it anyway, use the ', make('a', { href: 'index.html#config', textContent: 'Configuration page' }), '. ');
       if (setting.deprecated) {
         under.append('MediaMTX has replaced this setting.', make('button', { type: 'button', textContent: 'Remove', onclick: () => { redraw(undefined); render(); } }));
         return;
